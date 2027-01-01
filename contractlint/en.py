@@ -6,6 +6,14 @@ SECTIONS = {
 }
 
 FINDINGS = {
+    "placeholder": ("Unfilled field", "Check blanks and template variables before signing."),
+    "identifier": ("Party or bank details", "Check the number length and tax or registration check digits."),
+    "party_conflict": ("Inconsistent identifiers", "Compare the identifiers given for this party."),
+    "invalid_date": ("Invalid calendar date", "Verify the day, month and year."),
+    "date_order": ("Reversed date range", "The end date precedes the start date."),
+    "amount_conflict": ("Amount mismatch", "The ruble amount in words differs from the numeric amount."),
+    "extra_charge": ("Additional fees", "Check whether the fee applies and is included in the price."),
+    "reference": ("Clause reference", "Check the target of this internal reference."),
     "payment_deadline": ("Payment deadline", "Specify when payment is due and what starts the clock."),
     "payment_conflict": ("Conflicting deadlines", "Check whether both deadlines refer to the same payment."),
     "acceptance_procedure": ("Acceptance", "Specify how and when the customer approves delivery."),

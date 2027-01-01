@@ -1,5 +1,8 @@
 import re
+
 from typing import Dict, List
+
+from contractlint.checks import check_rows
 
 # These rules are heuristic. They identify text that deserves a human review;
 # they do not determine legal validity or replace jurisdiction-specific advice.
@@ -135,11 +138,11 @@ def detect_type(text):
 def clauses(text):
     point = ""
     for line in text.splitlines():
-        for part in re.split(r"(?<=[!?;])\s+|(?<=[^\d]\.)\s+(?=[А-ЯЁ0-9])", line):
+        for part in re.split(r"(?<=[!?;])\s+|(?<!\b[пП]\.)(?<=[^\d]\.)\s+(?=[А-ЯЁ0-9])", line):
             part = part.strip()
             if not part:
                 continue
-            number = re.match(r"^(\d+(?:\.\d+)*)(?:[.)]|\s)\s*", part)
+            number = re.match(r"^(?!\d{1,2}\.\d{1,2}\.\d{4}\b)(\d+(?:\.\d+)*)(?:[.)]|\s)\s*", part)
             if number:
                 point = number[1]
             yield point, part, " ".join(part.lower().split())
@@ -217,4 +220,5 @@ def analyze_contract(text, profile="Общий", side="Обе стороны"):
         if not re.search(pattern, text, re.I):
             add("profile", profile, "Средний", f"Не удалось определить {topic}.",
                 f"Проверьте {topic} в договоре и приложениях.")
+    check_rows(rows, add)
     return findings

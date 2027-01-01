@@ -1,0 +1,106 @@
+"""Local consistency checks for explicitly labelled Russian contract data."""
+import re
+from datetime import date
+
+
+def valid_id(label, value):
+    if not value.isascii() or not value.isdigit() or not int(value):
+        return False
+    if label == "инн":
+        def check(weights):
+            return sum(int(n) * w for n, w in zip(value, weights)) % 11 % 10
+
+        weights = [2, 4, 10, 3, 5, 9, 4, 6, 8]
+        if len(value) == 10:
+            return check(weights) == int(value[-1])
+        return (len(value) == 12 and check([7] + weights) == int(value[-2])
+                and check([3, 7] + weights) == int(value[-1]))
+    if label in ("огрн", "огрнип"):
+        size = 13 if label == "огрн" else 15
+        return len(value) == size and int(value[:-1]) % (size - 2) % 10 == int(value[-1])
+    return len(value) == (9 if label == "бик" else 20)
+
+
+IDENTIFIER = re.compile(
+    r"\b(инн|огрнип|огрн|бик|[рк]\s*/\s*с|(?:расч[её]тный|корреспондентский) сч[её]т)"
+    r"\b\s*[:№-]?\s*№?\s*(\d{1,35})(?!\d)")
+DATE = re.compile(r"(?<![\d.])(\d{1,2})([./-])(\d{1,2})\2(\d{4})(?!\d)")
+MONEY = re.compile(
+    r"(?<![\d.,])(\d{1,15}(?: \d{3}){0,4})(?:[.,]\d{2})? *(?:руб(?:лей|ля|ль)?\.?|₽)?"
+    r" *\(([а-яё ]{2,150})\) *(руб\w*|₽)?")
+WORDS = {}
+for start, step, words in [
+    (0, 1, "ноль один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать"),
+    (20, 10, "двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто"),
+    (100, 100, "сто двести триста четыреста пятьсот шестьсот семьсот восемьсот девятьсот"),
+]:
+    WORDS.update({word: start + i * step for i, word in enumerate(words.split())})
+WORDS.update(одна=1, две=2)
+SCALES = {word: n for n, forms in [
+    (1000, "тысяча тысячи тысяч"), (10**6, "миллион миллиона миллионов"),
+    (10**9, "миллиард миллиарда миллиардов")] for word in forms.split()}
+
+
+def rubles(words):
+    total = group = 0
+    limit = 10**12
+    for word in words.split():
+        if word in SCALES and SCALES[word] < limit:
+            limit = SCALES[word]
+            total += (group or 1) * limit
+            group = 0
+        elif word in WORDS:
+            group += WORDS[word]
+        else:
+            return None
+    return total + group
+
+
+def check_rows(rows, add):
+    parties = {}
+    numbers = {r[0] for r in rows if r[0]}
+    for row in rows:
+        text = row[2]
+        for target in re.findall(r"\b(?:пункт(?:ом|е|у|а)?|п\.)\s*(\d+(?:\.\d+)*)\s+(?:настоящего\s+)?договора\b", text):
+            if target not in numbers:
+                add("reference", "Ссылка на пункт", "Средний", f"Пункт {target} не найден.",
+                    "Проверьте нумерацию и ссылку в оригинале.", row)
+        if re.search(r"_{3,}|\{\{[^}]+\}\}|\[(?:указать|вставить|фио|сумма|дата|адрес|срок|n)\b[^\]]*\]", text):
+            add("placeholder", "Незаполненное поле", "Средний", "Найден шаблонный фрагмент.",
+                "Заполните поле или проверьте, что место оставлено для подписи.", row)
+        for match in IDENTIFIER.finditer(text):
+            label, value = match.groups()
+            if not valid_id(label, value):
+                add("identifier", "Реквизиты", "Высокий", f"Проверьте {label.upper()} {value}.",
+                    "Сверьте длину номера и исходные данные. Для ИНН и ОГРН проверяется контрольная цифра.", row)
+            party = re.search(r"\b(заказчик|исполнитель|подрядчик|арендатор|арендодатель|поставщик|покупатель)\s*[:,—-]?\s*$", text[:match.start()])
+            if party and label in ("инн", "огрн", "огрнип"):
+                previous = parties.setdefault((party[1], label), value)
+                if previous != value:
+                    add("party_conflict", "Разные реквизиты", "Высокий",
+                        f"{party[1].capitalize()} указан с разными {label.upper()} — {previous} и {value}.",
+                        "Сверьте данные стороны во всех разделах.", row)
+        last = None
+        for m in DATE.finditer(text):
+            try:
+                current = date(int(m[4]), int(m[3]), int(m[1]))
+            except ValueError:
+                add("invalid_date", "Некорректная дата", "Высокий", f"Даты {m[0]} нет в календаре.",
+                    "Проверьте день, месяц и год.", row)
+                last = None
+                continue
+            if last and re.fullmatch(r"\s*(?:по|до|[-–—])\s*", text[last[1]:m.start()]) and last[0] > current:
+                add("date_order", "Порядок дат", "Высокий", "Конец периода раньше начала.",
+                    "Сверьте обе границы периода.", row)
+            last = current, m.end()
+        for m in MONEY.finditer(text):
+            if not re.search(r"руб|₽", m[0]):
+                continue
+            amount = rubles(re.sub(r" руб(?:ль|ля|лей)$", "", m[2].strip()))
+            if amount is not None and amount != int(m[1].replace(" ", "")):
+                add("amount_conflict", "Расхождение суммы", "Высокий",
+                    f"Цифрами указано {m[1]} руб., прописью — {amount} руб.",
+                    "Сверьте сумму с расчётом и исправьте обе записи.", row)
+        if re.search(r"\b(?:комисси[яюи]|дополнительн\w* (?:плат[её]ж|расход|сбор)|плата за обслуживание)", text):
+            add("extra_charge", "Дополнительные платежи", "Средний", "Упоминаются расходы сверх основной цены.",
+                "Проверьте, взимается ли плата и включена ли она в итоговую сумму.", row)

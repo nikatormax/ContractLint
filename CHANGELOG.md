@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Compare revisions side by side, highlight changed words and download a draft comparison in Word.
+- Review source text and findings together in Russian or English.
+- Flag inconsistent amounts, dates, identifiers, missing clause references, possible extra fees and unfilled fields.
+
+Вкладка «Сравнение редакций» показывает изменения и позволяет скачать проект протокола разногласий. Для установки на Windows x64 скачайте ContractLint-Setup-x64.exe. Установщик без подписи, требуется интернет. Для этой версии создаётся отдельный ярлык ContractLint 0.4.0.
+
 ## 0.3.0
 
 - Review Russian contracts with English or Russian controls and findings. Inspect highlighted excerpts and numbered clauses.

@@ -1,3 +1,4 @@
+from pathlib import Path
 import hashlib
 import re
 from html import escape
@@ -9,13 +10,23 @@ from contractlint.extract import extract_text
 from contractlint.local import suggest
 from contractlint.report import report
 from contractlint.en import summary
+from contractlint.compare import compare, highlight, protocol
 
 st.set_page_config(page_title="ContractLint", page_icon="📄", layout="wide")
 st.markdown("""<style>
-.block-container{max-width:1230px;padding-top:3rem}
+.block-container{max-width:1480px;padding-top:4rem}
 mark{background:#ffe7a3;color:#352c18;border-radius:4px}
 .source{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85}
 [data-testid="stMetric"]{border:1px solid #82969555;padding:12px 20px;border-radius:14px}
+[data-testid="stMetric"]{border-top:4px solid #148377}
+[data-testid="stColumn"]:nth-child(2) [data-testid="stMetric"]{border-top-color:#c44141}
+[data-testid="stColumn"]:nth-child(3) [data-testid="stMetric"]{border-top-color:#d79029}
+[data-testid="stColumn"]:nth-child(4) [data-testid="stMetric"]{border-top-color:#6495bc}
+.revision{padding:16px;border-radius:10px;overflow-wrap:anywhere;line-height:1.6}
+.old{background:#cf525219;border-left:3px solid #ca5858}
+.new{background:#18886b19;border-left:3px solid #18886b}
+.new mark{background:#b4ebcf}
+.old mark{background:#ffcac6}
 </style>""", unsafe_allow_html=True)
 with st.sidebar:
     st.title("ContractLint")
@@ -31,7 +42,7 @@ with st.sidebar:
     def label_for(value):
         return tr(value, labels[value])
 
-    st.caption(tr("0.3.0  /  Локальная проверка", "0.3.0  /  Local review"))
+    st.caption(tr("0.4.0  /  Локальная проверка", "0.4.0  /  Local review"))
     st.divider()
     profile = st.selectbox(tr("Тип договора", "Contract type"), ["Авто", "Общий", *PROFILES], key="profile", format_func=label_for)
     side = st.radio(tr("Чьи интересы учитывать", "Review perspective"), SIDES, key="side", format_func=label_for)
@@ -50,21 +61,17 @@ if uploaded:
     name, data = uploaded.name, uploaded.getvalue()
 elif st.checkbox(tr("Открыть пример договора", "Try a sample contract"), key="demo"):
     name = tr("Пример.txt", "Sample.txt")
-    data = """Договор оказания услуг
-1. Предмет договора: консультационные услуги.
-2. Цена договора составляет 50 000 рублей.
-3.1. Оплата производится в течение 5 рабочих дней после подписания акта.
-3.2. Оплата производится в течение 10 рабочих дней после подписания акта.
-4. Заказчик вправе отказаться от исполнения договора.
-5. За просрочку начисляется штраф.""".encode()
+    data = (Path(__file__).parent / "examples/services.txt").read_bytes()
 else:
     st.session_state.pop("document", None)
+    st.session_state.pop("second", None)
     st.info(tr("Загрузите договор или откройте пример, чтобы увидеть замечания и скачать отчёт.", "Upload a contract or try the sample to review findings and download a report."))
     st.stop()
 
 key = (name, hashlib.sha256(data).digest(), ocr)
 if st.session_state.get("document", (None,))[0] != key:
     st.session_state.pop("document", None)
+    st.session_state.pop("second", None)
     try:
         with st.spinner(tr("Читаем документ…", "Reading document…")):
             st.session_state.document = (key, extract_text(name, data, ocr))
@@ -84,8 +91,31 @@ levels = ["Высокий", "Средний", "Низкий"]
 for col, label in zip(st.columns(4), ["Всего замечаний", *levels]):
     col.metric(label_for(label), len(rows) if label not in levels else sum(x["severity"] == label for x in rows))
 
-review, source, export = st.tabs([tr("Замечания", "Findings"), tr("Текст договора", "Contract text"), tr("Скачать отчёт", "Download report")])
+review, revisions, source, export = st.tabs([tr("Замечания", "Findings"), tr("Сравнение редакций", "Compare versions"), tr("Текст договора", "Contract text"), tr("Скачать отчёт", "Download report")])
+def show_source():
+    st.caption(tr("Выделены цитаты из замечаний. У пропущенных условий цитат нет.", "Highlighted passages are quoted in the findings. Missing clauses have no quotes."))
+    spans = set()
+    for row in rows:
+        quote = row["Фрагмент"]
+        if quote:
+            start = text.find(quote)
+            if start >= 0:
+                spans.add((start, start + len(quote)))
+    chunks, pos = [], 0
+    for start, end in sorted(spans):
+        if start >= pos:
+            chunks.extend([escape(text[pos:start]), "<mark>" + escape(text[start:end]) + "</mark>"])
+            pos = end
+    st.html('<div class="source">' + "".join(chunks) + escape(text[pos:]) + "</div>")
+
+with source:
+    show_source()
 with review:
+    document, panel = st.columns([1, 1], gap="large")
+    with document, st.container(height=590):
+        st.subheader(tr("Исходный текст", "Source text"))
+        show_source()
+with panel, st.container(height=590):
     if not rows:
         st.success(tr("По выбранным правилам замечаний нет. Проверьте документ вручную.", "No findings under these rules. Review the document manually."))
     else:
@@ -93,6 +123,7 @@ with review:
         filtered = [x for x in rows if level in ("Все", x["severity"])]
         if not filtered:
             st.caption(tr("Нет замечаний с таким уровнем риска.", "No findings at this risk level."))
+        filtered.sort(key=lambda item: levels.index(item["severity"]))
         for i, row in enumerate(filtered):
             with st.container(border=True):
 
@@ -111,21 +142,6 @@ with review:
                         st.text(suggest(model.strip(), row))
                     except Exception as exc:
                         st.error(tr("Проверьте запуск Ollama и имя модели.", "Check Ollama and the model name.") + " " + str(exc))
-with source:
-    st.caption(tr("Выделены цитаты из замечаний. У пропущенных условий цитат нет.", "Highlighted passages are quoted in the findings. Missing clauses have no quotes."))
-    spans = set()
-    for row in rows:
-        quote = row["Фрагмент"]
-        if quote:
-            start = text.find(quote)
-            if start >= 0:
-                spans.add((start, start + len(quote)))
-    chunks, pos = [], 0
-    for start, end in sorted(spans):
-        if start >= pos:
-            chunks.extend([escape(text[pos:start]), "<mark>" + escape(text[start:end]) + "</mark>"])
-            pos = end
-    st.html('<div class="source">' + "".join(chunks) + escape(text[pos:]) + "</div>")
 with export:
     if rows:
         st.caption(tr("В отчёт входят все замечания независимо от фильтра.", "Reports include all findings in Russian, regardless of filters."))
@@ -137,3 +153,50 @@ with export:
             st.error(tr("Ошибка экспорта.", "Export failed.") + " " + str(exc))
     else:
         st.caption(tr("Нет замечаний для экспорта.", "No findings to export."))
+
+def compare_versions():
+    st.caption(tr("Слева исходный файл, справа новая редакция. Сравнивается текст по строкам без учёта оформления.",
+                  "Original on the left, revision on the right. Comparison uses extracted lines and ignores formatting."))
+    revision = st.file_uploader(tr("Новая редакция", "Revised document"), type=["txt", "docx", "pdf"], key="revision")
+    if revision:
+        filename, content = revision.name, revision.getvalue()
+    elif not uploaded and st.checkbox(tr("Сравнить с изменённым примером", "Compare with sample revision"), key="pair"):
+        filename = "services-v2.txt"
+        content = (Path(__file__).parent / "examples" / filename).read_bytes()
+    else:
+        st.session_state.pop("second", None)
+        return
+    token = (filename, hashlib.sha256(content).digest(), ocr)
+    if st.session_state.get("second", (None,))[0] != token:
+        try:
+            st.session_state.second = (token, extract_text(filename, content, ocr))
+        except Exception as exc:
+            st.error(tr("Ошибка чтения. ", "Read error. ") + str(exc))
+            return
+    other = st.session_state.second[1]
+    if not other.strip() or re.search(r"\[Страница \d+ без текста\]", text + other):
+        st.error(tr("Не все страницы прочитаны. Проверьте файлы и OCR.", "Incomplete text. Check both files and OCR."))
+        return
+    changes = compare(text, other)
+    if not changes:
+        st.success(tr("Различий в извлечённом тексте нет.", "Extracted text matches."))
+        return
+    added = sum(not old for old, new in changes)
+    removed = sum(not new for old, new in changes)
+    edited = len(changes) - added - removed
+    st.write(tr(f"Изменено {edited}  ·  Добавлено {added}  ·  Удалено {removed}",
+                f"Edited {edited}  ·  Added {added}  ·  Removed {removed}"))
+    st.download_button(tr("Скачать проект протокола разногласий · DOCX", "Download draft comparison · DOCX (Russian)"),
+                       protocol(changes, name, filename), "ContractLint-diff.docx", type="primary")
+    left, right = st.columns(2)
+    left.text(name)
+    right.text(filename)
+    for old, new in changes:
+        a, b = highlight(old, new)
+        left, right = st.columns(2)
+        left.html(f'<div class="revision old">{a or "—"}</div>')
+        right.html(f'<div class="revision new">{b or "—"}</div>')
+
+
+with revisions:
+    compare_versions()
