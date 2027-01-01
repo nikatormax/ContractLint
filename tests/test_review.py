@@ -102,3 +102,19 @@ def test_app():
     assert not app.exception and app.metric
     app.checkbox[0].uncheck().run()
     assert not app.metric and not app.exception
+
+
+def test_english_review():
+    from streamlit.testing.v1 import AppTest
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=40).run()
+    app.checkbox(key="demo").check().run()
+    app.sidebar.selectbox[0].select("English").run()
+    assert not app.exception
+    assert "Conflicting deadlines" in [header.value for header in app.subheader]
+    assert app.metric[0].label == "Total findings"
+
+
+def test_examples():
+    root = Path(__file__).resolve().parents[1] / "examples"
+    assert "payment_conflict" in checks((root / "services.txt").read_text(encoding="utf8"))
+    assert not checks((root / "supply.txt").read_text(encoding="utf8"), profile="Авто")

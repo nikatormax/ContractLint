@@ -1,8 +1,20 @@
 # ContractLint
 
+[![Tests](https://github.com/nikatormax/ContractLint/actions/workflows/tests.yml/badge.svg)](https://github.com/nikatormax/ContractLint/actions/workflows/tests.yml)
+[![Version](https://img.shields.io/badge/version-0.3.0-17695e)](CHANGELOG.md)
+[![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 [Русский](README.md) · 0.3.0 · [MIT](LICENSE)
 
-A local Streamlit interface for reviewing Russian-language contracts. Upload a PDF, DOCX or TXT file or try the built-in sample. The interface and analysis rules are in Russian.
+A local Streamlit interface for reviewing Russian-language contracts. Upload a PDF, DOCX or TXT file or try the built-in sample. Switch to English in the sidebar for translated controls and findings. Rules, sample documents, suggested wording and exports are in Russian.
+
+![English review](docs/english.png)
+
+[Services sample](examples/services.txt) · [Supply sample](examples/supply.txt) · [Highlighted text](docs/source.png)
+
+## Windows x64 installer
+
+Download **ContractLint-Setup-x64.exe** from [Releases](https://github.com/nikatormax/ContractLint/releases). It is unsigned. Compare the SHA-256 digest with SHA256SUMS.txt. Confirm with **y** to download Python and packages. Open ContractLint from Start. To uninstall, stop the app, remove the shortcut and the folder `%LOCALAPPDATA%\ContractLint-0.3.0`. Keep any saved reports separately.
 
 ## Quick start
 
@@ -39,3 +51,5 @@ Optional Ollama suggestions send the selected finding and excerpt to 127.0.0.1:1
 Heuristics can miss terms or flag unrelated clauses. Only deadlines with matching trigger phrases and day types are compared. Missing sections have no excerpt. Line breaks, negations and complex numbering can affect results. Review every finding manually. This tool does not provide legal advice.
 
 Run `python -m pytest -q` in the activated environment. Use synthetic data in tests and issues.
+
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)

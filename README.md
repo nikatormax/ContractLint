@@ -1,8 +1,22 @@
 # ContractLint
 
+[![Tests](https://github.com/nikatormax/ContractLint/actions/workflows/tests.yml/badge.svg)](https://github.com/nikatormax/ContractLint/actions/workflows/tests.yml)
+[![Version](https://img.shields.io/badge/version-0.3.0-17695e)](CHANGELOG.md)
+[![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 [English](README.en.md) · Версия 0.3.0 · [MIT](LICENSE)
 
 Локальное приложение для предварительной проверки русскоязычных договоров. Откройте пример или загрузите PDF, DOCX либо TXT. Замечания появятся сразу. Документы обрабатываются в памяти приложения. Отчёт может содержать конфиденциальные цитаты.
+
+![Проверка договора](docs/review.png)
+
+[Пример услуг](examples/services.txt) · [Пример поставки](examples/supply.txt) · [Подсветка цитат](docs/source.png)
+
+## Установщик Windows x64
+
+Скачайте **ContractLint-Setup-x64.exe** из [релизов](https://github.com/nikatormax/ContractLint/releases). У файла нет цифровой подписи. Сверьте SHA-256 с SHA256SUMS.txt. Нажмите **y** для загрузки Python и зависимостей. Следующий запуск доступен из меню «Пуск». Чтобы удалить программу, остановите её, сохраните нужные отчёты отдельно, удалите ярлык и папку `%LOCALAPPDATA%\ContractLint-0.3.0`.
+
+В боковой панели можно выбрать English для перевода интерфейса и пояснений. Правила, отчёты и варианты формулировок остаются русскоязычными.
 
 ## Запуск в Windows
 
@@ -46,3 +60,5 @@ python3 -m venv .venv
 ## Разработка
 
 В активированном окружении выполните `python -m pytest -q`. Для тестов и публичных обсуждений используйте вымышленные документы без персональных данных.
+
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
