@@ -1,55 +1,48 @@
 # ContractLint
 
-**ContractLint** is an open-source, local-first tool for preliminary contract review. It extracts text from PDF, DOCX and TXT files and checks for common contract sections and selected clause-level risk signals using transparent rules.
+[English](README.en.md) · Версия 0.3.0 · [MIT](LICENSE)
 
-> ContractLint is a document-review aid, not legal advice. Findings are heuristic prompts for human review. They do not establish that a clause is legally invalid, missing or unenforceable.
+Локальное приложение для предварительной проверки русскоязычных договоров. Откройте пример или загрузите PDF, DOCX либо TXT. Замечания появятся сразу. Документы обрабатываются в памяти приложения. Отчёт может содержать конфиденциальные цитаты.
 
-## Features (MVP 0.2)
-- Upload PDF, DOCX and TXT documents.
-- Extract text locally; no API key or external AI service is required.
-- Check for common sections: subject, price, payment, deadlines, liability, termination, dispute resolution and party details.
-- Check selected details: payment deadline, acceptance procedure, liability cap, penalty formula and explicitly one-sided unilateral termination wording.
-- Export findings to CSV.
+## Запуск в Windows
 
-## Run locally
+Если окружение уже настроено, дважды щёлкните **ContractLint.cmd**. Откройте [локальную страницу](http://127.0.0.1:8501), если браузер не открылся автоматически. Для остановки нажмите Ctrl+C в окне запуска.
 
-```bash
+При первой установке используйте Python 3.11 или 3.12 и выполните в папке проекта
+
+```powershell
 python -m venv .venv
-# Windows:
-.venv\\Scripts\\activate
-# macOS/Linux:
-source .venv/bin/activate
-
-pip install -r requirements.txt
-streamlit run app.py
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\ContractLint.cmd
 ```
 
-Open the local URL printed by Streamlit (usually http://localhost:8501).
+## Linux и macOS
 
-## Run tests
-
-```bash
-pytest -q
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m streamlit run app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
 ```
 
-## Limitations
-- Rules are heuristic and can produce false positives and false negatives.
-- A missing detected phrase does not prove that a legal clause is absent.
-- A detected clause does not mean that it is complete, balanced or legally sufficient.
-- Scanned PDFs without a text layer are not OCR-processed.
-- The rule set is generic and must be adapted to the governing law, contract type and transaction.
-- No document is sent to a third-party AI provider by this MVP.
+## Проверка договора
 
-## Roadmap
-- [ ] Add configurable rule packs for contract types and jurisdictions.
-- [ ] Improve clause-level evidence and highlight source excerpts.
-- [ ] Add OCR for scanned PDFs.
-- [ ] Add DOCX report export.
-- [ ] Add optional AI providers behind explicit user opt-in.
-- [ ] Add multilingual rule packs.
+1. Нажмите «Открыть пример договора». На вкладке «Замечания» сравните сроки в пунктах 3.1 и 3.2. На вкладке «Текст договора» выделены цитаты.
+2. Загрузите свой файл. Проверьте определённый тип. Поставка добавляет проверку доставки, аренда — возврата имущества, подряд — гарантий, услуги — подтверждающих документов. «Общий» отключает дополнительные правила.
+3. Выберите сторону. Если право на отказ найдено только у другой стороны, уровень риска повышается. Для этой проверки покупатель и арендатор соответствуют заказчику, поставщик, подрядчик и арендодатель — исполнителю.
+4. Сверьте текст и замечания. Для некоторых условий есть варианты редакции с полями в квадратных скобках. Заполните их после согласования условий.
+5. Скачайте все замечания в DOCX, PDF или CSV. Фильтр на экране не изменяет отчёт. Для PDF требуется системный Arial или DejaVu Sans.
 
-## Contributing
-Issues and pull requests are welcome. Please do not submit confidential contracts, personal data or credentials in issues or test fixtures.
+## Дополнительные возможности
 
-## License
-MIT. See [LICENSE](LICENSE).
+- **Сканы.** Включите распознавание до загрузки или после неё. OCR применяется только к страницам PDF без извлечённого текста. В Windows нужен установленный русский компонент распознавания текста. На Linux и macOS нужен Tesseract в PATH с языком rus. Сверяйте распознанные суммы и даты с оригиналом.
+- **Ollama.** Запустите локальный сервер Ollama с установленной локальной моделью. Включите переключатель, укажите имя модели и нажмите кнопку под конкретным замечанием. В запрос на 127.0.0.1:11434/api/generate входит это замечание с цитатой. Ответ отображается на экране до следующего действия и в отчёт не включается. Для конфиденциальных документов проверьте настройки сервера и используйте только офлайн-модели.
+
+## Ограничения
+
+Правила ищут предмет, цену, оплату, сроки, ответственность, расторжение, споры и реквизиты. Дополнительно проверяются приёмка, сроки оплаты, санкции и предел ответственности. Сравнение сроков работает для формулировок «в течение N дней после …» с одинаковым событием и типом дней. Разные платежи могут иметь разные сроки.
+
+Разметка пунктов и определение типа приблизительны. Переносы строк, сложные отрицания, приложения и таблицы могут исказить результат. Отсутствующие разделы не имеют цитат. Результаты и варианты редакции требуют ручной проверки и не являются юридическим заключением.
+
+## Разработка
+
+В активированном окружении выполните `python -m pytest -q`. Для тестов и публичных обсуждений используйте вымышленные документы без персональных данных.

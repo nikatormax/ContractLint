@@ -8,7 +8,7 @@ RULES = [
         "id": "subject",
         "title": "Предмет договора",
         "severity": "Высокий",
-        "patterns": [r"\bпредмет договора\b", r"\bобязуется .* (?:поставить|выполнить|оказать|передать)\b"],
+        "patterns": [r"\bпредмет договора\b", r"\bобязуется\s+(?:[^.!?]{1,80}\s+)?(?:поставить|выполнить|оказать|передать)\b"],
         "advice": "Проверьте, достаточно ли конкретно определены предмет, объём, характеристики и результат обязательств.",
     },
     {
@@ -22,28 +22,28 @@ RULES = [
         "id": "payment",
         "title": "Порядок оплаты",
         "severity": "Высокий",
-        "patterns": [r"\bпорядок оплаты\b", r"\bоплата производится\b", r"\bоплат[аыу]\b", r"\bпредоплат", r"\bаванс\b", r"\bрасч[её]т[ыа]"],
+        "patterns": [r"\bпорядок оплаты\b", r"\bоплата производится\b", r"\bоплат[аыу]\b", r"\bпредоплат", r"\bаванс\b", r"\bрасч[её]т[ыа]\b"],
         "advice": "Проверьте сроки оплаты, основание платежа, комплект документов и условия окончательного расчёта.",
     },
     {
         "id": "term",
         "title": "Сроки исполнения",
         "severity": "Высокий",
-        "patterns": [r"\bсрок выполнения\b", r"\bсрок поставки\b", r"\bсрок оказания\b", r"\bсрок исполнения\b", r"\bдо .* года\b"],
+        "patterns": [r"\bсрок выполнения\b", r"\bсрок поставки\b", r"\bсрок оказания\b", r"\bсрок исполнения\b", r"\bдо [^.!?]{1,40} года\b"],
         "advice": "Проверьте начальный и конечный сроки, этапы, условия их переноса и последствия просрочки.",
     },
     {
         "id": "liability",
         "title": "Ответственность сторон",
         "severity": "Средний",
-        "patterns": [r"\bнеустойк", r"\bпен[яи]\b", r"\bштраф", r"\bответственность сторон\b", r"\bответственност[ьи]\b"],
+        "patterns": [r"\bнеустойк", r"\bпен[яи]\b", r"\bштраф", r"\bответственность сторон\b", r"\bответственност(?:ь|и|ью)\b"],
         "advice": "Проверьте основания ответственности, размер санкций, предел ответственности и исключения.",
     },
     {
         "id": "termination",
         "title": "Расторжение договора",
         "severity": "Средний",
-        "patterns": [r"\bрасторг\w*", r"\bодносторонн.* отказ", r"\bпрекращени[ея] договора\b", r"\bотказаться от исполнения\b"],
+        "patterns": [r"\bрасторг\w*", r"\bодносторонн[^.!?]{0,60} отказ", r"\bпрекращени[ея] договора\b", r"\bотказаться от исполнения\b"],
         "advice": "Проверьте основания, срок уведомления, порядок расчётов и последствия прекращения договора.",
     },
     {
@@ -64,7 +64,7 @@ RULES = [
 
 PAYMENT_DEADLINE_PATTERNS = [
     r"\bв течение\s+\d+\s+(?:рабочих|банковских|календарных)?\s*дн",
-    r"\bне позднее\b",
+    r"\bне позднее\s+\d",
     r"\bдо\s+\d{1,2}[./]\d{1,2}[./]\d{2,4}\b",
     r"\bежемесячно\b",
     r"\bв день\b",
@@ -78,12 +78,10 @@ ACCEPTANCE_PATTERNS = [
     r"\bнакладн",
     r"\bупд\b",
     r"\bпередаточн",
-    r"\bподписан(?:ия|ии|ный|ного)\b",
 ]
 
 CAP_PATTERNS = [
     r"\bпредел ответственности\b",
-    r"\bсовокупн\w*\s+ответственност",
     r"\bне может превышать\b",
     r"\bограничивается суммой\b",
     r"\bне более суммы договора\b",
@@ -97,10 +95,8 @@ UNLIMITED_PATTERNS = [
 ]
 
 PENALTY_PATTERNS = [
-    r"\b\d+(?:[.,]\d+)?\s*%\b",
+    r"\b\d+(?:[.,]\d+)?\s*%",
     r"\b\d+(?:[.,]\d+)?\s*процент",
-    r"\bза каждый день\b",
-    r"\bза каждый случай\b",
 ]
 
 def _matches(patterns: List[str], text: str) -> bool:
@@ -117,91 +113,108 @@ def _finding(rule_id: str, section: str, severity: str, issue: str, advice: str,
         "Фрагмент": excerpt,
     }
 
-def analyze_contract(text: str) -> List[Dict[str, str]]:
-    normalized = re.sub(r"\s+", " ", text.lower())
-    findings: List[Dict[str, str]] = []
-    present = {}
 
+
+PROFILES = {
+    "Поставка": (r"\bпоставк", r"доставк|самовывоз|место поставки", "место и способ доставки"),
+    "Аренда": (r"\bаренд", r"возврат|вернуть", "порядок возврата имущества"),
+    "Подряд": (r"\bподряд", r"гаранти|недостатк", "гарантии и устранение недостатков"),
+    "Услуги": (r"\bуслуг", r"отч[её]т|акт\b", "документ, подтверждающий оказание услуг"),
+}
+SIDES = ["Обе стороны", "Заказчик", "Исполнитель"]
+
+
+def detect_type(text):
+    for scope in (text[:200], text):
+        for name, (pattern, _, _) in PROFILES.items():
+            if re.search(pattern, scope, re.I):
+                return name
+    return "Общий"
+
+
+def clauses(text):
+    point = ""
+    for line in text.splitlines():
+        for part in re.split(r"(?<=[!?;])\s+|(?<=[^\d]\.)\s+(?=[А-ЯЁ0-9])", line):
+            part = part.strip()
+            if not part:
+                continue
+            number = re.match(r"^(\d+(?:\.\d+)*)(?:[.)]|\s)\s*", part)
+            if number:
+                point = number[1]
+            yield point, part, " ".join(part.lower().split())
+
+
+def analyze_contract(text, profile="Общий", side="Обе стороны"):
+    rows = list(clauses(text))
+    findings = []
+
+    def add(key, title, level, issue, advice, row=None, draft=""):
+        item = _finding(key, title, level, issue, advice, row[1] if row else "")
+        item.update({"Пункт": row[0] if row else "", "Вариант": draft})
+        findings.append(item)
+
+    sections = {}
     for rule in RULES:
-        present[rule["id"]] = _matches(rule["patterns"], normalized)
-        if not present[rule["id"]]:
-            findings.append(_finding(
-                rule["id"],
-                rule["title"],
-                rule["severity"],
-                f"Не обнаружены характерные формулировки раздела «{rule['title']}».",
-                rule["advice"],
-            ))
+        hits = [r for r in rows if _matches(rule["patterns"], r[2])]
+        sections[rule["id"]] = hits
+        if not hits:
+            add(rule["id"], rule["title"], rule["severity"],
+                "Не найдены характерные формулировки.", rule["advice"])
 
-    # Payment timing: the existence of a payment clause does not mean its due date is clear.
-    if present["payment"] and not _matches(PAYMENT_DEADLINE_PATTERNS, normalized):
-        findings.append(_finding(
-            "payment_deadline",
-            "Срок оплаты",
-            "Высокий",
-            "Условия оплаты обнаружены, но конкретный срок или момент платежа не найден.",
-            "Укажите срок оплаты и событие, с которого он исчисляется: счёт, акт, поставка или получение комплекта документов.",
-        ))
+    payments = sections["payment"]
+    if payments and not any(_matches(PAYMENT_DEADLINE_PATTERNS, r[2]) for r in payments):
+        add("payment_deadline", "Срок оплаты", "Высокий", "Момент платежа не определён явно.",
+            "Уточните срок и событие, от которого он исчисляется.", payments[0],
+            "Заказчик оплачивает [сумму] в течение [N] рабочих дней после [события].")
 
-    # Acceptance evidence is especially relevant for delivery, work and services.
-    has_delivery_or_work = _matches(
-        [r"\bпоставк", r"\bтовар", r"\bоборудован", r"\bработ", r"\bуслуг", r"\bподряд"],
-        normalized,
-    )
-    if has_delivery_or_work and not _matches(ACCEPTANCE_PATTERNS, normalized):
-        findings.append(_finding(
-            "acceptance_procedure",
-            "Порядок приёмки",
-            "Средний",
-            "Не найдено явное описание приёмки товара, работ или услуг.",
-            "Проверьте, определены ли срок приёмки, состав документов, порядок проверки и срок направления мотивированных замечаний.",
-        ))
+    terms = {}
+    for row in payments:
+        match = re.search(r"в течение (\d+) (рабочих |календарных |банковских )?дн\w* (после .+|с момента .+)", row[2])
+        if match:
+            key = (match[2], match[3].rstrip(".;"))
+            days, first = terms.setdefault(key, (match[1], row))
+            if days != match[1]:
+                add("payment_conflict", "Разные сроки оплаты", "Высокий",
+                    f"Для похожего события указаны разные сроки. Сравните с п. {first[0] or 'без номера'} «{first[1]}».",
+                    "Проверьте, относятся ли сроки к одному платежу.", row)
 
-    # A missing cap is a review prompt, not proof of unlimited liability.
-    if present["liability"] and not _matches(CAP_PATTERNS, normalized):
-        findings.append(_finding(
-            "liability_cap",
-            "Предел ответственности",
-            "Средний",
-            "Явное ограничение общего размера ответственности не обнаружено.",
-            "Проверьте, установлен ли предел совокупной ответственности, какие санкции в него входят и какие исключения предусмотрены.",
-        ))
+    work = next((r for r in rows if re.search(r"\b(?:поставк|товар|оборудован|работ(?:а|ы|у|ам|е|ой|ах)?\b|услуг|подряд)", r[2])), None)
+    if work and not any(_matches(ACCEPTANCE_PATTERNS, r[2]) for r in rows):
+        add("acceptance_procedure", "Приёмка", "Средний", "Не найден порядок приёмки.",
+            "Укажите способ и срок проверки результата.", work,
+            "В течение [N] дней после [события] заказчик подписывает акт или направляет мотивированные замечания.")
 
-    if present["liability"] and _matches(UNLIMITED_PATTERNS, normalized):
-        findings.append(_finding(
-            "unlimited_liability",
-            "Неограниченная ответственность",
-            "Высокий",
-            "Обнаружена формулировка, которая может указывать на отсутствие ограничения ответственности.",
-            "Проверьте объём такого обязательства, исключения, причинную связь, возмещаемые убытки и возможность согласовать предел ответственности.",
-        ))
+    liability = sections["liability"]
+    unlimited = next((r for r in liability if _matches(UNLIMITED_PATTERNS + [r"ответственность не ограничена"], r[2])), None)
+    if unlimited:
+        add("unlimited_liability", "Ответственность", "Высокий", "Возможна неограниченная ответственность.",
+            "Проверьте исключения и объём обязательств.", unlimited)
+    elif liability and not any(_matches(CAP_PATTERNS, r[2]) for r in liability):
+        add("liability_cap", "Предел ответственности", "Средний", "Не найден явный предел ответственности.",
+            "Согласуйте предел и исключения.", liability[0],
+            "Совокупная ответственность [стороны] ограничивается суммой [сумма], кроме [исключения].")
+    for row in liability:
+        if re.search(r"\b(?:неустойк|пен[яи]\b|штраф)", row[2]) and not _matches(
+                PENALTY_PATTERNS + [r"\d\s*(?:руб|₽)"], row[2]):
+            add("penalty_amount", "Неустойка", "Средний", "Не найдена ставка или сумма.",
+                "Уточните базу, размер и период начисления.", row)
 
-    if present["liability"] and _matches([r"\bнеустойк", r"\bпен[яи]\b", r"\bштраф"], normalized):
-        if not _matches(PENALTY_PATTERNS, normalized):
-            findings.append(_finding(
-                "penalty_amount",
-                "Размер неустойки",
-                "Средний",
-                "Упоминание штрафа или неустойки найдено, но конкретная ставка или формула расчёта не обнаружена.",
-                "Проверьте размер санкции, базу расчёта, период начисления и общий предел.",
-            ))
+    rights = {}
+    for row in rows:
+        for m in re.finditer(r"\b(заказчик|покупатель|арендатор|исполнитель|подрядчик|поставщик|арендодатель)\s+(?:вправе|имеет право)\s+(?:в одностороннем порядке )?(?:расторгнуть|отказаться от)\b", row[2]):
+            rights[SIDES[1 if m[1] in ('заказчик','покупатель','арендатор') else 2]] = row
+    if len(rights) == 1:
+        holder, row = next(iter(rights.items()))
+        add("termination_balance", "Расторжение", "Высокий" if side not in (holder, SIDES[0]) else "Средний",
+            "Явное право на отказ найдено только у одной стороны.",
+            "Сверьте права сторон, сроки уведомления и порядок расчётов.", row)
 
-    # Flag only an explicit one-sided unilateral termination right.
-    customer_right = _matches(
-        [r"\bзаказчик\b.{0,100}\b(?:вправе|имеет право)\b.{0,100}\b(?:отказаться|расторгнуть)\b"],
-        normalized,
-    )
-    contractor_right = _matches(
-        [r"\b(?:исполнитель|подрядчик|поставщик)\b.{0,100}\b(?:вправе|имеет право)\b.{0,100}\b(?:отказаться|расторгнуть)\b"],
-        normalized,
-    )
-    if present["termination"] and customer_right != contractor_right:
-        findings.append(_finding(
-            "termination_balance",
-            "Баланс прав на отказ от договора",
-            "Средний",
-            "Найдено явно сформулированное право на односторонний отказ только одной стороны.",
-            "Проверьте, является ли такое распределение прав намеренным и согласованы ли основания отказа, уведомление, расчёты и компенсация расходов.",
-        ))
-
+    if profile == "Авто":
+        profile = detect_type(text)
+    if profile in PROFILES:
+        _, pattern, topic = PROFILES[profile]
+        if not re.search(pattern, text, re.I):
+            add("profile", profile, "Средний", f"Не удалось определить {topic}.",
+                f"Проверьте {topic} в договоре и приложениях.")
     return findings
