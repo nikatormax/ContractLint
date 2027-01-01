@@ -1,12 +1,22 @@
 # ContractLint
 
 [![Tests](https://github.com/nikatormax/ContractLint/actions/workflows/tests.yml/badge.svg)](https://github.com/nikatormax/ContractLint/actions/workflows/tests.yml)
-[![Version](https://img.shields.io/badge/version-0.4.0-17695e)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.5.0-17695e)](CHANGELOG.md)
 [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Русский](README.md) · 0.4.0 · [MIT](LICENSE)
+[Русский](README.md) · 0.5.0 · [MIT](LICENSE)
 
-A local Streamlit interface for reviewing Russian-language contracts. Upload a PDF, DOCX or TXT file or try the built-in sample. Switch to English in the sidebar for translated controls and findings. Rules, sample documents, suggested wording and exports are in Russian.
+A local PySide6 desktop app and Streamlit interface for reviewing Russian-language contracts. Upload a PDF, DOCX or TXT file or try the built-in sample. Switch to English in the sidebar for translated controls and findings. Rules, sample documents, suggested wording and exports are in Russian.
+
+![Desktop review](docs/desktop-dark.png)
+
+## Desktop
+
+Drop a file or press Ctrl+O. Enable OCR before opening scanned PDFs. Select a finding to see the first matching passage, if available. Use F4 and Shift+F4 to navigate. Compare opens another file and offers a draft DOCX. Export writes all findings to PDF, DOCX or CSV.
+
+History is opt-in. Save review asks before storing the filename, extracted text, profile, perspective and findings in an unencrypted SQLite file (typically `%LOCALAPPDATA%\ContractLint\reviews.sqlite3` on Windows). Select an entry to restore or delete it. Closing a file or uninstalling leaves saved history intact.
+
+## Web interface
 
 ![English review](docs/english.png)
 
@@ -22,7 +32,7 @@ Local checks cover labelled Russian tax and registration check digits, bank deta
 
 ## Windows x64 installer
 
-Download **ContractLint-Setup-x64.exe** from [Releases](https://github.com/nikatormax/ContractLint/releases). It is unsigned. Compare the SHA-256 digest with SHA256SUMS.txt. Confirm with **y** to download Python and packages. Open ContractLint from Start. To uninstall, stop the app, remove the shortcut and the folder `%LOCALAPPDATA%\ContractLint-0.4.0`. Keep any saved reports separately.
+Download **ContractLint-Setup-x64.exe** from [Releases](https://github.com/nikatormax/ContractLint/releases). It is unsigned. Compare the SHA-256 digest with SHA256SUMS.txt. Confirm with **y** to download Python and packages. Open ContractLint from Start. To uninstall, stop the app, remove the shortcut and the folder `%LOCALAPPDATA%\ContractLint-0.5.0`. Keep any saved reports separately.
 
 ## Quick start
 
@@ -34,15 +44,17 @@ python -m venv .venv
 .\ContractLint.cmd
 ```
 
-Double-click **ContractLint.cmd** for subsequent launches. On Linux and macOS use
+Double-click **ContractLint.cmd** for desktop or **ContractLint-Web.cmd** for Streamlit and Ollama. On Linux and macOS use
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m contractlint.desktop
+# For the web UI instead of the previous command
 .venv/bin/python -m streamlit run app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
 ```
 
-Open [localhost](http://127.0.0.1:8501). Stop with Ctrl+C.
+For the web UI open [localhost](http://127.0.0.1:8501). Stop with Ctrl+C.
 
 ## Review workflow
 

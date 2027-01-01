@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Native PySide6 desktop client with Russian and English controls, light and dark themes and drag-and-drop.
+- Jump to quoted passages by selecting a finding or using F4 and Shift+F4.
+- Save, restore and delete local snapshots. History is opt-in and unencrypted.
+- Compare versions and export reports. The Streamlit interface remains available through ContractLint-Web.cmd.
+
+Установщик Windows x64 запускает настольную версию. Требуется интернет, файл без цифровой подписи. Для браузера и Ollama доступен ContractLint-Web.cmd. История сохраняется только по подтверждению, без шифрования.
+
 ## 0.4.0
 
 - Compare revisions side by side, highlight changed words and download a draft comparison in Word.

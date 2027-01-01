@@ -12,7 +12,7 @@ if not (tools / "bin/uv.exe").exists():
     subprocess.run([sys.executable, "-m", "pip", "install", "--target", str(tools),
                     "uv==0.14.0"], check=True)
 with zipfile.ZipFile(out / "app.zip", "w", zipfile.ZIP_DEFLATED) as z:
-    for file in ["app.py", "requirements.txt", "ContractLint.cmd", "LICENSE",
+    for file in ["app.py", "requirements.txt", "ContractLint.cmd", "ContractLint-Web.cmd", "LICENSE",
                  "README.md", "README.en.md", *Path("contractlint").glob("*.py"),
                  *Path("examples").glob("*.txt"), *Path("docs").glob("*.png")]:
         z.write(file)
