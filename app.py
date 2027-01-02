@@ -42,7 +42,7 @@ with st.sidebar:
     def label_for(value):
         return tr(value, labels[value])
 
-    st.caption(tr("0.6.0-beta.1  /  Локальная проверка", "0.6.0-beta.1  /  Local review"))
+    st.caption(tr("0.6.0-beta.2  /  Локальная проверка", "0.6.0-beta.2  /  Local review"))
     st.divider()
     profile = st.selectbox(tr("Тип договора", "Contract type"), ["Авто", "Общий", *PROFILES], key="profile", format_func=label_for)
     side = st.radio(tr("Чьи интересы учитывать", "Review perspective"), SIDES, key="side", format_func=label_for)
@@ -137,17 +137,27 @@ with panel, st.container(height=590):
                     st.write(row["Рекомендация"])
                 if row["Вариант"]:
                     st.info(tr("Возможная редакция · ", "Suggested wording · ") + row["Вариант"])
-                if use_ai and st.button(tr("Предложить редакцию в Ollama", "Draft with Ollama"), key=f"draft{i}", disabled=not model.strip()):
-                    try:
-                        st.text(suggest(model.strip(), row))
-                    except Exception as exc:
-                        st.error(tr("Проверьте запуск Ollama и имя модели.", "Check Ollama and the model name.") + " " + str(exc))
+                if use_ai:
+                    draft_id = hashlib.sha1(f"{row['rule_id']}|{row['Пункт']}|{row['Фрагмент']}".encode()).hexdigest()[:10]
+                    drafts = st.session_state.setdefault("drafts", {})
+                    if st.button(tr("Предложить редакцию в Ollama", "Draft with Ollama"), key=f"draft_{draft_id}", disabled=not model.strip()):
+                        try:
+                            drafts[draft_id] = suggest(model.strip(), row)
+                        except Exception as exc:
+                            st.error(tr("Проверьте запуск Ollama и имя модели.", "Check Ollama and the model name.") + " " + str(exc))
+                    if draft_id in drafts:
+                        st.text(drafts[draft_id])
+@st.cache_data(show_spinner=False)
+def _cached_report(rows, title, fmt):
+    return report(rows, title, fmt)
+
+
 with export:
     if rows:
         st.caption(tr("В отчёт входят все замечания независимо от фильтра.", "Reports include all findings in Russian, regardless of filters."))
         fmt = st.radio(tr("Формат", "Format"), ["DOCX", "PDF", "CSV"], horizontal=True).lower()
         try:
-            st.download_button(tr("Скачать отчёт", "Download report"), report(rows, f"{name} · {kind} · {side}", fmt),
+            st.download_button(tr("Скачать отчёт", "Download report"), _cached_report(rows, f"{name} · {kind} · {side}", fmt),
                                f"ContractLint.{fmt}", type="primary")
         except Exception as exc:
             st.error(tr("Ошибка экспорта.", "Export failed.") + " " + str(exc))

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0-beta.2
+
+- Fix crashes on empty CSV exports, uninitialized SQLite history files, unknown rule/profile keys, and active asyncio loops in Windows OCR.
+- Improve DOCX merged/multiline table cell extraction, UTF-16/KOI8-R TXT decoding, abbreviation-aware clause splitting, spaced identifier validation, and signature line placeholder filtering.
+- Fix dark-theme comparison header contrast, preserve active review when deleting other history entries, scope desktop quote lookup by clause number, cache Streamlit report generation, and add `ruff` check to CI.
+
 ## 0.6.0-beta.1
 
 Предварительная версия. Сравнение учитывает перенос и перенумерацию пунктов, показывает изменение срока оплаты. Проверяйте сопоставление вручную. Установщик Windows x64 требует интернета и не имеет цифровой подписи.

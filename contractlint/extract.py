@@ -5,6 +5,17 @@ from docx.table import Table
 from pypdf import PdfReader
 
 
+def _run_windows_ocr(image):
+    import asyncio
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(windows_ocr(image))
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, windows_ocr(image)).result()
+
+
 def read_scan(content, index):
     import pypdfium2 as pdfium
     import sys
@@ -12,8 +23,7 @@ def read_scan(content, index):
         page = pdf[index]
         image = page.render(scale=min(3, 3500 / max(page.get_size()))).to_pil()
         if sys.platform == "win32":
-            import asyncio
-            return asyncio.run(windows_ocr(image))
+            return _run_windows_ocr(image)
         import pytesseract
         return pytesseract.image_to_string(image, lang="rus", timeout=60)
 
@@ -21,7 +31,8 @@ def read_scan(content, index):
 def extract_text(filename: str, content: bytes, ocr=False) -> str:
     suffix = Path(filename).suffix.lower()
     if suffix == ".txt":
-        for encoding in ("utf-8-sig", "cp1251"):
+        encodings = ("utf-16",) if content.startswith((b"\xff\xfe", b"\xfe\xff")) else ("utf-8-sig", "cp1251", "koi8-r")
+        for encoding in encodings:
             try:
                 return content.decode(encoding)
             except UnicodeDecodeError:
@@ -31,7 +42,14 @@ def extract_text(filename: str, content: bytes, ocr=False) -> str:
         chunks = []
         for item in Document(BytesIO(content)).iter_inner_content():
             if isinstance(item, Table):
-                chunks.extend(" | ".join(cell.text for cell in row.cells) for row in item.rows)
+                for row in item.rows:
+                    seen = set()
+                    cells = []
+                    for cell in row.cells:
+                        if cell._tc not in seen:
+                            seen.add(cell._tc)
+                            cells.append(" ".join(cell.text.split()))
+                    chunks.append(" | ".join(cells))
             else:
                 chunks.append(item.text)
         return "\n".join(chunks)

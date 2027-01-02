@@ -23,7 +23,7 @@ def valid_id(label, value):
 
 IDENTIFIER = re.compile(
     r"\b(инн|огрнип|огрн|бик|[рк]\s*/\s*с|(?:расч[её]тный|корреспондентский) сч[её]т)"
-    r"\b\s*[:№-]?\s*№?\s*(\d{1,35})(?!\d)")
+    r"\b\s*[:№-]?\s*№?\s*(\d+(?: \d+)*)(?!\d)")
 DATE = re.compile(r"(?<![\d.])(\d{1,2})([./-])(\d{1,2})\2(\d{4})(?!\d)")
 MONEY = re.compile(
     r"(?<![\d.,])(\d{1,15}(?: \d{3}){0,4})(?:[.,]\d{2})? *(?:руб(?:лей|ля|ль)?\.?|₽)?"
@@ -65,13 +65,15 @@ def check_rows(rows, add):
             if target not in numbers:
                 add("reference", "Ссылка на пункт", "Средний", f"Пункт {target} не найден.",
                     "Проверьте нумерацию и ссылку в оригинале.", row)
-        if re.search(r"_{3,}|\{\{[^}]+\}\}|\[(?:указать|вставить|фио|сумма|дата|адрес|срок|n)\b[^\]]*\]", text):
+        if (re.search(r"\{\{[^}]+\}\}|\[(?:указать|вставить|фио|сумма|дата|адрес|срок|n)\b[^\]]*\]", text)
+                or (re.search(r"_{3,}", text) and not re.search(r"\b(?:подпись|м\.?\s*п\.?|должность|расшифровка)\b", text))):
             add("placeholder", "Незаполненное поле", "Средний", "Найден шаблонный фрагмент.",
                 "Заполните поле или проверьте, что место оставлено для подписи.", row)
         for match in IDENTIFIER.finditer(text):
-            label, value = match.groups()
+            label, raw_value = match.groups()
+            value = raw_value.replace(" ", "")
             if not valid_id(label, value):
-                add("identifier", "Реквизиты", "Высокий", f"Проверьте {label.upper()} {value}.",
+                add("identifier", "Реквизиты", "Высокий", f"Проверьте {label.upper()} {raw_value}.",
                     "Сверьте длину номера и исходные данные. Для ИНН и ОГРН проверяется контрольная цифра.", row)
             party = re.search(r"\b(заказчик|исполнитель|подрядчик|арендатор|арендодатель|поставщик|покупатель)\s*[:,—-]?\s*$", text[:match.start()])
             if party and label in ("инн", "огрн", "огрнип"):

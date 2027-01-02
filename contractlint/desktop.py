@@ -1,5 +1,6 @@
 """Native ContractLint workspace. Start with python -m contractlint.desktop."""
 from collections import Counter
+from html import escape
 from pathlib import Path
 import re
 import sys
@@ -71,7 +72,7 @@ class Window(QMainWindow):
         super().__init__()
         base = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
         self.history = history or History(base / "reviews.sqlite3")
-        self.setWindowTitle("ContractLint   /   0.6.0-beta.1")
+        self.setWindowTitle("ContractLint   /   0.6.0-beta.2")
         self.resize(1260, 790)
         self.setAcceptDrops(True)
         self.english = False
@@ -79,6 +80,7 @@ class Window(QMainWindow):
         self.rows = []
         self.translations = []
         self.reader = None
+        self.current_history_id = None
         root = QHBoxLayout()
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -90,7 +92,7 @@ class Window(QMainWindow):
         rail.setFixedWidth(244)
         root.addWidget(rail)
         nav.addWidget(plain("ContractLint", "brand"))
-        nav.addWidget(plain("DESKTOP    /    0.6.0-beta.1", "version"))
+        nav.addWidget(plain("DESKTOP    /    0.6.0-beta.2", "version"))
         nav.addSpacing(15)
         self.button(nav, "+   Открыть договор", "+   Open contract", lambda: self.pick(False), "primary")
         self.button(nav, "Открыть пример", "Try sample", lambda: self.load(EXAMPLE))
@@ -249,14 +251,17 @@ class Window(QMainWindow):
             self.refresh()
 
     def clear(self):
+        self.current_history_id = None
         self.show_review("", "", "Авто", SIDES[0], [])
         self.saved.clearSelection()
         self.saved.setCurrentRow(-1)
 
     def show_review(self, name, body, profile, side, rows):
         self.name, self.body, self.rows = name, body, rows
-        for widget, index in ((self.profile, PROFILES_RU.index(profile)),
-                              (self.side, SIDES.index(side)), (self.filter, 0)):
+        profile_idx = PROFILES_RU.index(profile) if profile in PROFILES_RU else 0
+        side_idx = SIDES.index(side) if side in SIDES else 0
+        for widget, index in ((self.profile, profile_idx),
+                              (self.side, side_idx), (self.filter, 0)):
             widget.blockSignals(True)
             widget.setCurrentIndex(index)
             widget.blockSignals(False)
@@ -287,9 +292,9 @@ class Window(QMainWindow):
         self.source.setExtraSelections([])
         level = self.filter.currentIndex()
         self.visible_rows = [r for r in self.rows if not level or r["severity"] == LEVELS[level-1]]
-        self.visible_rows.sort(key=lambda r: LEVELS.index(r["severity"]))
+        self.visible_rows.sort(key=lambda r: LEVELS.index(r["severity"]) if r["severity"] in LEVELS else len(LEVELS))
         for row in self.visible_rows:
-            i = LEVELS.index(row["severity"])
+            i = LEVELS.index(row["severity"]) if row["severity"] in LEVELS else 1
             title = summary(row)[0] if self.english else row["Раздел"]
             point = "   ·   § " + row["Пункт"] if row["Пункт"] else ""
             item = QListWidgetItem(f"{title}\n{self.filter.itemText(i+1)}{point}")
@@ -320,7 +325,14 @@ class Window(QMainWindow):
             lines.append(row["Вариант"])
         quote = row["Фрагмент"]
         if quote:
-            cursor = self.source.document().find(quote)
+            doc = self.source.document()
+            cursor = doc.find(quote)
+            if row["Пункт"] and not cursor.isNull():
+                anchor = doc.find(row["Пункт"])
+                if not anchor.isNull():
+                    scoped = doc.find(quote, anchor.selectionStart())
+                    if not scoped.isNull():
+                        cursor = scoped
             if not cursor.isNull():
                 sel = QTextEdit.ExtraSelection()
                 sel.cursor = cursor
@@ -368,6 +380,7 @@ class Window(QMainWindow):
             event.accept()
 
     def opened(self, name, body):
+        self.current_history_id = None
         profile = PROFILES_RU[self.profile.currentIndex()]
         side = SIDES[self.side.currentIndex()]
         self.show_review(name, body, profile, side, analyze_contract(body, profile, side))
@@ -407,8 +420,9 @@ class Window(QMainWindow):
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         try:
-            self.history.save(self.name, self.body, PROFILES_RU[self.profile.currentIndex()],
-                              SIDES[self.side.currentIndex()], self.rows)
+            self.current_history_id = self.history.save(
+                self.name, self.body, PROFILES_RU[self.profile.currentIndex()],
+                SIDES[self.side.currentIndex()], self.rows)
             self.reload_history()
             self.saved.setCurrentRow(0)
         except Exception as exc:
@@ -416,7 +430,9 @@ class Window(QMainWindow):
 
     def restore(self, item):
         try:
-            self.show_review(*self.history.read(item.data(Qt.UserRole)))
+            key = item.data(Qt.UserRole)
+            self.show_review(*self.history.read(key))
+            self.current_history_id = key
         except Exception as exc:
             self.error(exc)
 
@@ -428,9 +444,11 @@ class Window(QMainWindow):
         if QMessageBox.question(self, "ContractLint", self.t("Удалить запись из истории?", "Delete this entry?"),
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
             try:
-                self.history.remove(item.data(Qt.UserRole))
+                key = item.data(Qt.UserRole)
+                self.history.remove(key)
                 self.reload_history()
-                self.clear()
+                if key == self.current_history_id:
+                    self.clear()
             except Exception as exc:
                 self.error(exc)
 
@@ -468,8 +486,9 @@ class Window(QMainWindow):
         markup = []
         for item in changes:
             old, new = item.old, item.new
-            if item.label(self.english):
-                markup.append(f'<tr><td colspan="2"><b>{item.label(self.english)}</b></td></tr>')
+            label = item.label(self.english)
+            if label:
+                markup.append(f'<tr><td colspan="2" bgcolor="#e9eef2"><b>{escape(label)}</b></td></tr>')
             a, b = highlight(old, new)
             markup.append(f'<tr><td width="50%" bgcolor="#ffe9e5">{a or "—"}</td>'
                           f'<td width="50%" bgcolor="#def6ed">{b or "—"}</td></tr>')

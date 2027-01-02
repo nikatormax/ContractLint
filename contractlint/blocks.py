@@ -22,7 +22,7 @@ class Block:
     def key(self):
         if self.kind == "table":
             cells = self.body.split("|")
-            return next((c.strip() for c in cells if c.strip() and not c.strip().isdigit()), cells[0])
+            return next((c.strip() for c in cells if c.strip() and not c.strip().isdigit()), self.body)
         return self.body
 
 
@@ -81,7 +81,7 @@ def payment_days(a, b):
     for block in (a, b):
         if not re.search(r"\b(?:оплат\w*|плат[её]ж\w*)\b", block.body, re.I):
             return ()
-        if re.search(r"\b(?:поставк|гаранти|при[её]мк|штраф|неустойк)\w*[^.!?]{0,45}\d+\s+дн", block.body, re.I):
+        if re.search(r"(?<!после\s)(?<!момента\s)\b(?:поставк|гаранти|при[её]мк|штраф|неустойк)\w*[^.!?]{0,45}\d+\s+дн", block.body, re.I):
             return ()
         matches = DAYS.findall(block.body.lower())
         if len(matches) != 1:

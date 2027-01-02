@@ -135,14 +135,24 @@ def detect_type(text):
     return "Общий"
 
 
+ABBREVIATIONS = re.compile(
+    r"(?:^|\s)(?:г|руб|коп|ст|ч|п|пп|др|пр|ул|д|кв|оф|стр|корп|лит|рис|табл|см|им|тыс|млн|млрд|т\.\s*[дп])\.$",
+    re.IGNORECASE,
+)
+
+
 def clauses(text):
     point = ""
     for line in text.splitlines():
-        for part in re.split(r"(?<=[!?;])\s+|(?<!\b[пП]\.)(?<=[^\d]\.)\s+(?=[А-ЯЁ0-9])", line):
-            part = part.strip()
-            if not part:
-                continue
-            number = re.match(r"^(?!\d{1,2}\.\d{1,2}\.\d{4}\b)(\d+(?:\.\d+)*)(?:[.)]|\s)\s*", part)
+        raw_parts = [p.strip() for p in re.split(r"(?<=[!?;])\s+|(?<!\b[пП]\.)(?<=[^\d]\.)\s+(?=[А-ЯЁ0-9])", line) if p.strip()]
+        parts = []
+        for part in raw_parts:
+            if parts and ABBREVIATIONS.search(parts[-1]):
+                parts[-1] = f"{parts[-1]} {part}"
+            else:
+                parts.append(part)
+        for part in parts:
+            number = re.match(r"^(?!\d{1,2}\.\d{1,2}\.\d{4}\b)(\d+(?:\.\d+)+|\d+(?=[.)]))[.)]?\s*", part)
             if number:
                 point = number[1]
             yield point, part, " ".join(part.lower().split())
@@ -173,9 +183,9 @@ def analyze_contract(text, profile="Общий", side="Обе стороны"):
 
     terms = {}
     for row in payments:
-        match = re.search(r"в течение (\d+) (рабочих |календарных |банковских )?дн\w* (после .+|с момента .+)", row[2])
+        match = re.search(r"в течение (\d+) (рабочих |календарных |банковских )?дн\w* (после [^.;(]+|с момента [^.;(]+)", row[2])
         if match:
-            key = (match[2], match[3].rstrip(".;"))
+            key = (match[2], match[3].strip().rstrip(".;"))
             days, first = terms.setdefault(key, (match[1], row))
             if days != match[1]:
                 add("payment_conflict", "Разные сроки оплаты", "Высокий",
@@ -205,7 +215,7 @@ def analyze_contract(text, profile="Общий", side="Обе стороны"):
 
     rights = {}
     for row in rows:
-        for m in re.finditer(r"\b(заказчик|покупатель|арендатор|исполнитель|подрядчик|поставщик|арендодатель)\s+(?:вправе|имеет право)\s+(?:в одностороннем порядке )?(?:расторгнуть|отказаться от)\b", row[2]):
+        for m in re.finditer(r"\b(заказчик|покупатель|арендатор|исполнитель|подрядчик|поставщик|арендодатель)\s+(?:вправе|имеет право)\s+(?:(?!\bне\b)[^.!?;]{0,60}?\s+)?(?:расторгнуть|отказаться от)\b", row[2]):
             rights[SIDES[1 if m[1] in ('заказчик','покупатель','арендатор') else 2]] = row
     if len(rights) == 1:
         holder, row = next(iter(rights.items()))

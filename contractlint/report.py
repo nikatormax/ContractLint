@@ -12,13 +12,18 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph
 
 def report(rows, title, fmt):
     if fmt == "csv":
+        if not rows:
+            return b""
         stream = io.StringIO()
         writer = csv.writer(stream)
         writer.writerow(rows[0])
         for row in rows:
-            writer.writerow("'" + v if v.lstrip().startswith(("=", "+", "-", "@")) else v
+            writer.writerow("'" + str(v) if str(v).lstrip().startswith(("=", "+", "-", "@")) else v
                             for v in row.values())
         return stream.getvalue().encode("utf-8-sig")
+
+    if fmt not in ("docx", "pdf"):
+        raise ValueError(f"Неподдерживаемый формат отчёта: {fmt}")
 
     lines = [(True, "ContractLint · " + title), (False, "Требуется ручная проверка.")]
     for row in rows:
