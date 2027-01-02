@@ -20,6 +20,13 @@ FINDINGS = {
     "unlimited_liability": ("Potentially unlimited liability", "Review exposure and exceptions."),
     "liability_cap": ("Liability cap", "No explicit cap found. Check the limit and exclusions."),
     "penalty_amount": ("Penalty amount", "No rate or amount found. Check the calculation."),
+    "custom_advance": ("Company profile: advance", "The advance exceeds the company profile limit."),
+    "custom_payment_days": ("Company profile: payment term", "The payment term exceeds the company profile limit."),
+    "custom_warranty": ("Company profile: warranty", "The warranty is shorter than the company profile requires."),
+    "custom_penalty": ("Company profile: penalty", "The penalty rate exceeds the company profile limit."),
+    "custom_renewal": ("Company profile: auto-renewal", "Automatic renewal is prohibited by the company profile."),
+    "custom_required": ("Company profile: required term", "A term required by the company profile was not found:"),
+    "custom_forbidden": ("Company profile: prohibited wording", "Wording prohibited by the company profile was found:"),
     "termination_balance": ("Termination rights", "Only one party appears to have an express right to terminate. Check notice and settlement terms."),
 }
 
@@ -37,4 +44,6 @@ def summary(row):
     title, message = FINDINGS[key]
     if key == "payment_conflict":
         message += " Compare with «" + row["Замечание"].partition("«")[2]
+    if key in ("custom_required", "custom_forbidden"):
+        message += " «" + row["Замечание"].partition("«")[2].rstrip(".")
     return title, message

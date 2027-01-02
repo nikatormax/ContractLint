@@ -1,0 +1,10 @@
+{
+  "name": "Пример профиля компании",
+  "max_advance_pct": 30,
+  "max_payment_days": 30,
+  "min_warranty_months": 24,
+  "max_penalty_pct": 0.1,
+  "forbid_auto_renewal": true,
+  "required_terms": ["конфиденциальн"],
+  "forbidden_phrases": ["без ограничения ответственности"]
+}

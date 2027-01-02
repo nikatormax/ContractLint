@@ -37,8 +37,13 @@ def test_docx_nested_table_and_autonumbering():
 
 
 def test_bik_and_bank_account_validation():
+    assert valid_bank_account("к/с", "30101810400000000225", "044525225") is True
+    assert valid_bank_account("р/с", "40702810900000000000", "044525225") is True
     assert valid_bank_account("р/с", "40702810900000000001", "044525225") is False
-    # Valid CBR check-digit example: BIK 044525225 (last 3 = 225), account 40702810938000000001? Let's compute or test detection:
+
+    text_ok = "БИК 044525225, р/с 40702810900000000000, к/с 30101810400000000225."
+    assert not [x for x in analyze_contract(text_ok) if x["rule_id"] == "identifier"]
+
     text_bad = "БИК 044525225, р/с 40702810900000000001."
     findings = [x for x in analyze_contract(text_bad) if x["rule_id"] == "identifier"]
     assert any("не соответствует БИК" in f["Замечание"] for f in findings)
@@ -105,12 +110,62 @@ def test_anonymize_and_deanonymize():
 def test_encrypted_history(tmp_path):
     db_path = tmp_path / "enc.sqlite3"
     h = History(db_path, passphrase="secret-password")
-    key = h.save("doc.txt", "Секретный договор", "Общий", "Обе стороны", [{"rule_id": "x"}])
-    assert h.read(key)[1] == "Секретный договор"
+    key = h.save("secret-name.txt", "Секретный договор", "Общий", "Обе стороны", [{"rule_id": "x"}])
+    raw_bytes = db_path.read_bytes()
+    assert b"secret-name.txt" not in raw_bytes
+    assert "Секретный договор".encode("utf-8") not in raw_bytes
+    assert h.is_encrypted(key)
+    assert h.entries()[0][2] == "🔒 secret-name.txt"
+    assert h.read(key)[:2] == ("secret-name.txt", "Секретный договор")
+
+    locked = History(db_path)
+    assert locked.entries()[0][2] == "🔒 [Зашифровано]"
+    with pytest.raises(ValueError):
+        locked.read(key)
 
     wrong = History(db_path, passphrase="wrong-password")
+    assert wrong.entries()[0][2] == "🔒 [Зашифровано]"
     with pytest.raises(ValueError):
         wrong.read(key)
+
+
+def test_desktop_encrypted_history_roundtrip(tmp_path):
+    from unittest.mock import patch
+    from PySide6.QtWidgets import QInputDialog
+
+    app = QApplication.instance() or QApplication([])
+    db_path = tmp_path / "ui_enc.sqlite3"
+    w1 = Window(History(db_path))
+    w1.opened("confidential.txt", "Цена договора 100 000 руб.")
+    w1.encrypt_history.setChecked(True)
+    with patch.object(QInputDialog, "getText", return_value=("strong-pass", True)):
+        w1.save()
+    w1.close()
+
+    w2 = Window(History(db_path))
+    assert "[Зашифровано]" in w2.saved.item(0).text()
+    with patch.object(QInputDialog, "getText", return_value=("strong-pass", True)):
+        w2.restore(w2.saved.item(0))
+    assert w2.name == "confidential.txt"
+    assert "100 000" in w2.body
+    assert "confidential.txt" in w2.saved.item(0).text()
+    w2.close()
+    app.processEvents()
+
+
+def test_profile_avoids_onetime_fine_and_delivery_day_false_positives():
+    profile = load_profile(dump_profile({
+        "max_payment_days": 30,
+        "max_penalty_pct": 0.1,
+    }))
+    contract = (
+        "Оплата в течение 10 дней, а поставка товара в течение 45 дней. "
+        "После оплаты доставка за 60 дней. "
+        "За нарушение условий взимается единовременный штраф 5% от цены договора."
+    )
+    ids = {x["rule_id"] for x in analyze_contract(contract, custom_profile=profile)}
+    assert "custom_payment_days" not in ids
+    assert "custom_penalty" not in ids
 
 
 def test_annotate_docx_comments():

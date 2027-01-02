@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1
+
+Исправления точности списков Word, криптографии истории, корпоративных профилей в обоих интерфейсах и производительности веб-версии.
+
+- Parse `numbering.xml` in DOCX files so bullet lists receive no fake clause numbers and numbered lists preserve Word's format (`1.`, `а)`, `I.`, `%1.%2.`, `startOverride`).
+- Add JSON company profile loading, schema validation, English translations, and bundled `examples/company-profile.json` to both Desktop and Web interfaces, while avoiding false positives on one-time fines and non-payment deadlines.
+- Replace custom history encryption with standard AES-256-GCM (`cryptography`, PBKDF2-HMAC-SHA256, 600k iterations), encrypt saved filenames as well as contract text and findings, and expose opt-in password encryption in the Desktop UI.
+- Cache annotated DOCX and comparison DOCX/PDF/XLSX exports in Streamlit and update Windows installer paths to `0.6.1`.
+
 ## 0.6.0
 
 Полноценный релиз этапа 1 и расширенных проверок: улучшенное сравнение редакций, экспорт в PDF/XLSX и комментарии Word, локальное обезличивание, корпоративные профили и шифрование истории.

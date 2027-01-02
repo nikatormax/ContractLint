@@ -14,7 +14,7 @@ if not (tools / "bin/uv.exe").exists():
 with zipfile.ZipFile(out / "app.zip", "w", zipfile.ZIP_DEFLATED) as z:
     for file in ["app.py", "requirements.txt", "ContractLint.cmd", "ContractLint-Web.cmd", "LICENSE",
                  "README.md", "README.en.md", *Path("contractlint").glob("*.py"),
-                 *Path("examples").glob("*.txt"), *Path("docs").glob("*.png")]:
+                 *Path("examples").glob("*.txt"), *Path("examples").glob("*.json"), *Path("docs").glob("*.png")]:
         z.write(file)
     z.write(tools / "bin/uv.exe", "uv.exe")
     for name in ("LICENSE-MIT", "LICENSE-APACHE"):

@@ -19,6 +19,7 @@ from .compare import compare_blocks, highlight, protocol, protocol_pdf, protocol
 from .en import summary
 from .extract import extract_text
 from .history import History
+from .profiles import load_profile
 from .report import report
 from .word_comments import annotate_docx
 
@@ -76,7 +77,7 @@ class Window(QMainWindow):
         super().__init__()
         base = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
         self.history = history or History(base / "reviews.sqlite3")
-        self.setWindowTitle("ContractLint   /   0.6.0")
+        self.setWindowTitle("ContractLint   /   0.6.1")
         self.resize(1260, 790)
         self.setAcceptDrops(True)
         self.english = False
@@ -86,6 +87,7 @@ class Window(QMainWindow):
         self.translations = []
         self.reader = None
         self.current_history_id = None
+        self.custom_profile = None
         root = QHBoxLayout()
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -97,18 +99,25 @@ class Window(QMainWindow):
         rail.setFixedWidth(244)
         root.addWidget(rail)
         nav.addWidget(plain("ContractLint", "brand"))
-        nav.addWidget(plain("DESKTOP    /    0.6.0", "version"))
+        nav.addWidget(plain("DESKTOP    /    0.6.1", "version"))
         nav.addSpacing(15)
         self.button(nav, "+   Открыть договор", "+   Open contract", lambda: self.pick(False), "primary")
         self.button(nav, "Открыть пример", "Try sample", lambda: self.load(EXAMPLE))
         self.ocr = QCheckBox("OCR  ·  PDF")
         nav.addWidget(self.ocr)
+        self.button(nav, "Профиль компании", "Company profile", self.choose_profile)
+        self.profile_note = plain("", "muted")
+        self.profile_note.setWordWrap(True)
+        nav.addWidget(self.profile_note)
         nav.addSpacing(10)
         self.label(nav, "История", "History", "heading")
         self.saved = QListWidget()
         self.saved.itemClicked.connect(self.restore)
         self.saved.itemActivated.connect(self.restore)
         nav.addWidget(self.saved, 1)
+        self.encrypt_history = QCheckBox()
+        self.translations.append((self.encrypt_history, "Шифровать паролем", "Encrypt with password"))
+        nav.addWidget(self.encrypt_history)
         self.store = self.button(nav, "Сохранить проверку", "Save review", self.save)
         self.erase = self.button(nav, "Удалить запись", "Delete entry", self.remove)
         self.label(nav, "Автосохранение отключено", "Autosave is off", "muted")
@@ -283,7 +292,7 @@ class Window(QMainWindow):
     def review(self):
         if self.body:
             self.rows = analyze_contract(self.body, PROFILES_RU[self.profile.currentIndex()],
-                                         SIDES[self.side.currentIndex()])
+                                         SIDES[self.side.currentIndex()], self.custom_profile)
             self.refresh()
 
     def refresh(self):
@@ -291,6 +300,8 @@ class Window(QMainWindow):
         self.title.setToolTip(self.name)
         if not self.name:
             self.title.setText(self.t("Проверка договора", "Contract review"))
+        active = (self.custom_profile.get("name") or "—") if self.custom_profile else ""
+        self.profile_note.setText(self.t("Активен профиль: ", "Active profile: ") + active if active else "")
         self.store.setEnabled(bool(self.body))
         self.diff.setEnabled(bool(self.body))
         self.mask.setEnabled(bool(self.body))
@@ -404,7 +415,7 @@ class Window(QMainWindow):
         self.raw_bytes = raw
         profile = PROFILES_RU[self.profile.currentIndex()]
         side = SIDES[self.side.currentIndex()]
-        self.show_review(name, body, profile, side, analyze_contract(body, profile, side))
+        self.show_review(name, body, profile, side, analyze_contract(body, profile, side, self.custom_profile))
         self.saved.setCurrentRow(-1)
 
     def dragEnterEvent(self, event):
@@ -435,27 +446,66 @@ class Window(QMainWindow):
         self.erase.setEnabled(bool(self.saved.count()))
 
     def save(self):
-        prompt = self.t("Сохранить текст и замечания без шифрования на этом компьютере?",
-                        "Save text and findings unencrypted on this computer?")
-        if QMessageBox.question(self, "ContractLint", f"{prompt}\n{self.history.path}",
-                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
-            return
+        use_enc = self.encrypt_history.isChecked()
+        if use_enc:
+            if not self.history.passphrase:
+                from PySide6.QtWidgets import QInputDialog
+                pwd, ok = QInputDialog.getText(
+                    self, "ContractLint",
+                    self.t("Пароль для шифрования истории (AES-256-GCM):", "Password for history encryption (AES-256-GCM):"),
+                    QLineEdit.Password,
+                )
+                if not ok or not pwd:
+                    return
+                self.history.passphrase = pwd
+            else:
+                prompt = self.t("Сохранить зашифрованную запись (AES-256-GCM) на этом компьютере?",
+                                "Save encrypted entry (AES-256-GCM) on this computer?")
+                if QMessageBox.question(self, "ContractLint", f"{prompt}\n{self.history.path}",
+                                        QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                    return
+        else:
+            prompt = self.t("Сохранить текст и замечания без шифрования на этом компьютере?",
+                            "Save text and findings unencrypted on this computer?")
+            if QMessageBox.question(self, "ContractLint", f"{prompt}\n{self.history.path}",
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
         try:
             self.current_history_id = self.history.save(
                 self.name, self.body, PROFILES_RU[self.profile.currentIndex()],
-                SIDES[self.side.currentIndex()], self.rows)
+                SIDES[self.side.currentIndex()], self.rows, encrypt=use_enc)
             self.reload_history()
             self.saved.setCurrentRow(0)
         except Exception as exc:
             self.error(exc)
 
     def restore(self, item):
+        key = item.data(Qt.UserRole)
         try:
-            key = item.data(Qt.UserRole)
-            self.show_review(*self.history.read(key))
-            self.current_history_id = key
+            if self.history.is_encrypted(key) and not self.history.passphrase:
+                raise ValueError("password_required")
+            record = self.history.read(key)
+        except ValueError:
+            from PySide6.QtWidgets import QInputDialog
+            pwd, ok = QInputDialog.getText(
+                self, "ContractLint",
+                self.t("Введите пароль записи:", "Enter entry password:"),
+                QLineEdit.Password,
+            )
+            if not ok or not pwd:
+                return
+            try:
+                record = self.history.read(key, passphrase=pwd)
+                self.history.passphrase = pwd
+                self.reload_history()
+            except Exception as exc:
+                self.error(exc)
+                return
         except Exception as exc:
             self.error(exc)
+            return
+        self.show_review(*record)
+        self.current_history_id = key
 
     def remove(self):
         item = self.saved.currentItem()
@@ -495,6 +545,27 @@ class Window(QMainWindow):
                 self.write_file("ContractLint-comments.docx", lambda: annotate_docx(self.raw_bytes, self.rows))
             else:
                 self.write_file("ContractLint." + fmt.lower(), lambda: report(self.rows, self.name, fmt.lower()))
+
+    def choose_profile(self):
+        if self.custom_profile:
+            name = self.custom_profile.get("name") or "—"
+            if QMessageBox.question(self, "ContractLint",
+                                    self.t(f"Отключить профиль «{name}»?", f"Disable profile “{name}”?"),
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+                self.set_profile(None)
+            return
+        path, _ = QFileDialog.getOpenFileName(self, self.t("Профиль компании", "Company profile"),
+                                              str(EXAMPLE.parent), "JSON (*.json)")
+        if path:
+            try:
+                self.set_profile(load_profile(Path(path).read_text(encoding="utf-8-sig")))
+            except Exception as exc:
+                self.error(self.t("Не удалось загрузить профиль. ", "Could not load profile. ") + str(exc))
+
+    def set_profile(self, profile):
+        self.custom_profile = profile
+        self.review()
+        self.refresh()
 
     def show_anonymized(self):
         if not self.body:

@@ -21,6 +21,18 @@ def load_profile(raw: str) -> dict:
         raise ValueError("Профиль должен быть JSON-объектом.")
     merged = dict(DEFAULT_PROFILE)
     merged.update(data)
+    if not isinstance(merged["name"], str):
+        raise ValueError("Поле «name» должно быть строкой.")
+    for key in ("max_advance_pct", "max_payment_days", "min_warranty_months", "max_penalty_pct"):
+        value = merged[key]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            raise ValueError(f"Поле «{key}» должно быть числом или null.")
+    for key in ("required_terms", "forbidden_phrases"):
+        value = merged[key]
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise ValueError(f"Поле «{key}» должно быть списком строк.")
+    if not isinstance(merged["forbid_auto_renewal"], bool):
+        raise ValueError("Поле «forbid_auto_renewal» должно быть true или false.")
     return merged
 
 
@@ -45,9 +57,16 @@ def check_custom_profile(text: str, rows, profile: dict, add):
 
     max_days = profile.get("max_payment_days")
     if max_days is not None:
+        pay_kw = re.compile(r"\b(?:оплат\w*|плат[её]ж\w*|отсрочк\w*|расч[её]т\w*)\b")
+        other_kw = re.compile(r"(?<!после\s)(?<!момента\s)\b(?:поставк|доставк|выполнен|оказан|устранен|гаранти)\w*")
         for row in rows:
-            if re.search(r"\b(?:оплат\w*|плат[её]ж\w*|отсрочк\w*)\b", row[2]):
+            if pay_kw.search(row[2]):
                 for m in re.finditer(r"\b(\d{1,4})\s+(?:рабочих|банковских|календарных)?\s*дн", row[2]):
+                    window = row[2][max(0, m.start() - 60):m.start()]
+                    pay_hits = list(pay_kw.finditer(window))
+                    other_hits = list(other_kw.finditer(window))
+                    if other_hits and (not pay_hits or other_hits[-1].start() > pay_hits[-1].start()):
+                        continue
                     days = int(m[1])
                     if days > int(max_days):
                         add("custom_payment_days", "Корпоративный профиль", "Средний",
@@ -67,8 +86,12 @@ def check_custom_profile(text: str, rows, profile: dict, add):
 
     max_penalty = profile.get("max_penalty_pct")
     if max_penalty is not None:
+        daily_re = re.compile(r"\b(?:за\s+каждый\s+день|в\s+день|ежедневн\w*|пен[яи])\b")
+        onetime_fine_re = re.compile(r"\b(?:единовременн\w*|разов\w*)?\s*штраф\w*\b")
         for row in rows:
             if re.search(r"\b(?:неустойк|пен[яи]|штраф)", row[2]):
+                if onetime_fine_re.search(row[2]) and not daily_re.search(row[2]) and not re.search(r"\bнеустойк", row[2]):
+                    continue
                 for m in re.finditer(r"(\d+(?:[.,]\d+)?)\s*%", row[2]):
                     rate = float(m[1].replace(",", "."))
                     if rate > float(max_penalty):

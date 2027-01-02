@@ -13,6 +13,7 @@ from contractlint.report import report
 from contractlint.en import summary
 from contractlint.compare import compare_blocks, highlight, protocol, protocol_pdf, protocol_xlsx, summarize_terms
 from contractlint.word_comments import annotate_docx
+from contractlint.profiles import load_profile
 
 st.set_page_config(page_title="ContractLint", page_icon="📄", layout="wide")
 st.markdown("""<style>
@@ -44,11 +45,21 @@ with st.sidebar:
     def label_for(value):
         return tr(value, labels[value])
 
-    st.caption(tr("0.6.0  /  Локальная проверка", "0.6.0  /  Local review"))
+    st.caption(tr("0.6.1  /  Локальная проверка", "0.6.1  /  Local review"))
     st.divider()
     profile = st.selectbox(tr("Тип договора", "Contract type"), ["Авто", "Общий", *PROFILES], key="profile", format_func=label_for)
     side = st.radio(tr("Чьи интересы учитывать", "Review perspective"), SIDES, key="side", format_func=label_for)
     st.caption(tr("Выбор стороны влияет на оценку одностороннего расторжения. Покупатель и арендатор относятся к заказчикам.", "Perspective affects termination risk. Buyers and tenants count as customers."))
+    profile_file = st.file_uploader(tr("Профиль компании (JSON)", "Company profile (JSON)"), type=["json"], key="company_profile",
+                                    help=tr("Лимиты аванса, отсрочки, гарантии и неустойки. Пример — examples/company-profile.json.",
+                                            "Limits for advance, payment term, warranty and penalty. See examples/company-profile.json."))
+    company_profile = None
+    if profile_file:
+        try:
+            company_profile = load_profile(profile_file.getvalue().decode("utf-8-sig"))
+            st.caption(tr("Активен профиль: ", "Active profile: ") + (company_profile.get("name") or "—"))
+        except Exception as exc:
+            st.error(tr("Не удалось загрузить профиль. ", "Could not load profile. ") + str(exc))
     ocr = st.checkbox(tr("Распознавать сканы PDF", "Read scanned PDFs"), key="ocr", help=tr("Windows OCR или Tesseract с русским языком на Linux и macOS.", "Use Windows OCR or Tesseract with Russian data on Linux and macOS."))
     use_ai = st.toggle(tr("Локальная модель Ollama", "Use local Ollama"))
     if use_ai:
@@ -88,7 +99,7 @@ if not re.sub(r"\[Страница \d+ без текста\]", "", text).strip()
 if re.search(r"\[Страница \d+ без текста\]", text):
     st.warning(tr("Часть страниц не распознана. Проверьте пропуски в тексте.", "Some pages could not be read. Check for gaps in the text."))
 kind = detect_type(text) if profile == "Авто" else profile
-rows = analyze_contract(text, kind, side)
+rows = analyze_contract(text, kind, side, company_profile)
 st.caption(f"{name}   ·   {label_for(kind)}   ·   {len(text):,} {tr('символов', 'characters')}")
 levels = ["Высокий", "Средний", "Низкий"]
 for col, label in zip(st.columns(4), ["Всего замечаний", *levels]):
@@ -160,6 +171,20 @@ def _cached_report(rows, title, fmt):
     return report(rows, title, fmt)
 
 
+@st.cache_data(show_spinner=False)
+def _cached_annotated_docx(raw_docx, rows):
+    return annotate_docx(raw_docx, rows)
+
+
+@st.cache_data(show_spinner=False)
+def _cached_protocol(changes, before, after, fmt):
+    if fmt == "docx":
+        return protocol(changes, before, after)
+    if fmt == "pdf":
+        return protocol_pdf(changes, before, after)
+    return protocol_xlsx(changes, before, after)
+
+
 with export:
     if rows:
         st.caption(tr("В отчёт входят все замечания независимо от фильтра.", "Reports include all findings in Russian, regardless of filters."))
@@ -171,7 +196,7 @@ with export:
             st.error(tr("Ошибка экспорта.", "Export failed.") + " " + str(exc))
         if uploaded and name.lower().endswith(".docx"):
             st.download_button(tr("Скачать DOCX с комментариями", "Download DOCX with comments"),
-                               annotate_docx(data, rows), "ContractLint-comments.docx")
+                               _cached_annotated_docx(data, rows), "ContractLint-comments.docx")
     else:
         st.caption(tr("Нет замечаний для экспорта.", "No findings to export."))
 
@@ -215,11 +240,11 @@ def compare_versions():
         }, hide_index=True)
     col_d, col_p, col_x = st.columns(3)
     col_d.download_button(tr("Протокол · DOCX", "Comparison · DOCX"),
-                          protocol(changes, name, filename), "ContractLint-diff.docx", type="primary")
+                          _cached_protocol(changes, name, filename, "docx"), "ContractLint-diff.docx", type="primary")
     col_p.download_button(tr("Протокол · PDF", "Comparison · PDF"),
-                          protocol_pdf(changes, name, filename), "ContractLint-diff.pdf")
+                          _cached_protocol(changes, name, filename, "pdf"), "ContractLint-diff.pdf")
     col_x.download_button(tr("Протокол · XLSX", "Comparison · XLSX"),
-                          protocol_xlsx(changes, name, filename), "ContractLint-diff.xlsx")
+                          _cached_protocol(changes, name, filename, "xlsx"), "ContractLint-diff.xlsx")
     left, right = st.columns(2)
     left.text(name)
     right.text(filename)

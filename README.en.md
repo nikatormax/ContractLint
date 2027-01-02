@@ -1,10 +1,10 @@
 # ContractLint
 
 [![Tests](https://github.com/nikatormax/ContractLint/actions/workflows/tests.yml/badge.svg)](https://github.com/nikatormax/ContractLint/actions/workflows/tests.yml)
-[![Version](https://img.shields.io/badge/version-0.6.0-17695e)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.6.1-17695e)](CHANGELOG.md)
 [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Русский](README.md) · 0.6.0 · [MIT](LICENSE)
+[Русский](README.md) · 0.6.1 · [MIT](LICENSE)
 
 A local PySide6 desktop app and Streamlit interface for reviewing Russian-language contracts. Upload a PDF, DOCX or TXT file or try the built-in sample. Switch to English in the sidebar for translated controls and findings. Rules, sample documents, suggested wording and exports are in Russian.
 
@@ -14,7 +14,7 @@ A local PySide6 desktop app and Streamlit interface for reviewing Russian-langua
 
 Drop a file or press Ctrl+O. Enable OCR before opening scanned PDFs. Select a finding to jump to the matching passage (scoped by clause number when available). Use F4 and Shift+F4 to navigate and Ctrl+F to search findings. Compare opens another file and exports a draft protocol in DOCX, PDF or XLSX. Anonymize masks sensitive entities, and Export writes findings to PDF, DOCX, CSV or an annotated copy of the original DOCX with Word comments.
 
-History is opt-in. Save review asks before storing the filename, extracted text, profile, perspective and findings in a local SQLite file (with optional passphrase encryption; typically `%LOCALAPPDATA%\ContractLint\reviews.sqlite3` on Windows). Select an entry to restore or delete it. Closing a file or uninstalling leaves saved history intact.
+History is opt-in. Save review asks before storing the filename, extracted text, profile, perspective and findings in a local SQLite file (unencrypted by default, or encrypted with AES-256-GCM via **Encrypt with password**; typically `%LOCALAPPDATA%\ContractLint\reviews.sqlite3` on Windows).. Select an entry to restore or delete it. Closing a file or uninstalling leaves saved history intact.
 
 ## Web interface
 
@@ -24,15 +24,15 @@ History is opt-in. Save review asks before storing the filename, extracted text,
 
 ## Compare two versions
 
-Open the sample, select **Compare versions**, then **Compare with sample revision**. The [revision](examples/services-v2.txt) changes two lines, adds two and removes one. Upload it as the main file to review its risks. Download the comparison protocol in DOCX, PDF or XLSX and check the paired lines before filling in the decisions column. Blank lines and repeated spaces are ignored. Release 0.6.0 matches wording, numbered clauses, extracted table rows and renumbered annexes, and summarizes changes in price, VAT, advance, payment terms, penalties, warranty and jurisdiction. Verify complex or split clauses manually. [Roadmap in Russian](ROADMAP.md).
+Open the sample, select **Compare versions**, then **Compare with sample revision**. The [revision](examples/services-v2.txt) changes two lines, adds two and removes one. Upload it as the main file to review its risks. Download the comparison protocol in DOCX, PDF or XLSX and check the paired lines before filling in the decisions column. Blank lines and repeated spaces are ignored. Release 0.6.1 matches wording, numbered clauses, extracted table rows and renumbered annexes, and summarizes changes in price, VAT, advance, payment terms, penalties, warranty and jurisdiction. Verify complex or split clauses manually. [Roadmap in Russian](ROADMAP.md).
 
 ![Comparison](docs/compare.png)
 
-Local checks cover labelled Russian tax and registration check digits, BIK/bank account check digits, inconsistent IDs directly following a party role, numeric date ranges, whole ruble amounts with parenthesized words, placeholders (excluding signature lines), fee mentions, explicit internal clause references and customizable JSON company profiles. No external registry lookup is performed.
+Local checks cover labelled Russian tax and registration check digits, BIK/bank account check digits, inconsistent IDs directly following a party role, numeric date ranges, whole ruble amounts with parenthesized words, placeholders (excluding signature lines), fee mentions, explicit internal clause references and company profiles. Load a JSON profile with **Company profile** on the desktop or in the web sidebar to set limits for advance, payment term, warranty and penalty, prohibit auto-renewal and list required or prohibited wording. See [company-profile.json](examples/company-profile.json). No external registry lookup is performed.
 
 ## Windows x64 installer
 
-Download **ContractLint-Setup-x64.exe** from [Releases](https://github.com/nikatormax/ContractLint/releases/tag/v0.6.0). It is unsigned. Compare the SHA-256 digest with SHA256SUMS.txt. Confirm with **y** to download Python and packages. Open ContractLint from Start. To uninstall, stop the app, remove the shortcut and the folder `%LOCALAPPDATA%\ContractLint-0.6.0`. Keep any saved reports separately.
+Download **ContractLint-Setup-x64.exe** from [Releases](https://github.com/nikatormax/ContractLint/releases/tag/v0.6.1). It is unsigned. Compare the SHA-256 digest with SHA256SUMS.txt. Confirm with **y** to download Python and packages. Open ContractLint from Start. To uninstall, stop the app, remove the shortcut and the folder `%LOCALAPPDATA%\ContractLint-0.6.1`. Keep any saved reports separately.
 
 ## Quick start
 

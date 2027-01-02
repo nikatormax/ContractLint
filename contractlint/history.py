@@ -1,40 +1,28 @@
-"""Opt-in, local snapshots with optional passphrase encryption."""
+"""Opt-in, local snapshots with optional AES-256-GCM passphrase encryption."""
 from contextlib import closing
 from datetime import datetime
 import hashlib
-import hmac
 import json
 import os
 import sqlite3
 
-_ENC_PREFIX = "ENC1:"
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+_ENC_PREFIX = "GCM1:"
+_KDF_ITERATIONS = 600_000
 
 
 def _derive_key(passphrase: str, salt: bytes) -> bytes:
-    return hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt, 100_000, dklen=32)
-
-
-def _keystream(key: bytes, nonce: bytes, length: int) -> bytes:
-    blocks = []
-    counter = 0
-    produced = 0
-    while produced < length:
-        block = hashlib.sha256(key + nonce + counter.to_bytes(8, "big")).digest()
-        blocks.append(block)
-        produced += len(block)
-        counter += 1
-    return b"".join(blocks)[:length]
+    return hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt, _KDF_ITERATIONS, dklen=32)
 
 
 def _encrypt(plaintext: str, passphrase: str) -> str:
     salt = os.urandom(16)
-    nonce = os.urandom(16)
+    nonce = os.urandom(12)
     key = _derive_key(passphrase, salt)
-    raw = plaintext.encode("utf-8")
-    stream = _keystream(key, nonce, len(raw))
-    cipher = bytes(a ^ b for a, b in zip(raw, stream))
-    tag = hmac.new(key, nonce + cipher, hashlib.sha256).digest()
-    return _ENC_PREFIX + (salt + nonce + tag + cipher).hex()
+    cipher = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), None)
+    return _ENC_PREFIX + (salt + nonce + cipher).hex()
 
 
 def _decrypt(payload: str, passphrase: str) -> str:
@@ -42,14 +30,15 @@ def _decrypt(payload: str, passphrase: str) -> str:
         return payload
     if not passphrase:
         raise ValueError("Требуется пароль для расшифровки истории.")
-    blob = bytes.fromhex(payload[len(_ENC_PREFIX):])
-    salt, nonce, tag, cipher = blob[:16], blob[16:32], blob[32:64], blob[64:]
-    key = _derive_key(passphrase, salt)
-    expected = hmac.new(key, nonce + cipher, hashlib.sha256).digest()
-    if not hmac.compare_digest(tag, expected):
-        raise ValueError("Неверный пароль или повреждённые данные истории.")
-    stream = _keystream(key, nonce, len(cipher))
-    return bytes(a ^ b for a, b in zip(cipher, stream)).decode("utf-8")
+    try:
+        blob = bytes.fromhex(payload[len(_ENC_PREFIX):])
+        if len(blob) < 44:
+            raise ValueError("Повреждённые данные истории.")
+        salt, nonce, cipher = blob[:16], blob[16:28], blob[28:]
+        key = _derive_key(passphrase, salt)
+        return AESGCM(key).decrypt(nonce, cipher, None).decode("utf-8")
+    except (InvalidTag, ValueError) as exc:
+        raise ValueError("Неверный пароль или повреждённые данные истории.") from exc
 
 
 class History:
@@ -62,11 +51,15 @@ class History:
             id INTEGER PRIMARY KEY, created TEXT, name TEXT, body TEXT,
             profile TEXT, side TEXT, findings TEXT)""")
 
-    def save(self, name, text, profile, side, rows):
+    def save(self, name, text, profile, side, rows, encrypt: bool | None = None):
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         stamp = datetime.now().isoformat(timespec="seconds")
         findings_json = json.dumps(rows, ensure_ascii=False)
-        if self.passphrase:
+        use_enc = bool(self.passphrase) if encrypt is None else encrypt
+        if use_enc:
+            if not self.passphrase:
+                raise ValueError("Задайте пароль для шифрования истории.")
+            name = _encrypt(name, self.passphrase)
             text = _encrypt(text, self.passphrase)
             findings_json = _encrypt(findings_json, self.passphrase)
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -74,24 +67,51 @@ class History:
             return db.execute("INSERT INTO reviews VALUES(NULL,?,?,?,?,?,?)",
                               (stamp, name, text, profile, side, findings_json)).lastrowid
 
+    def is_encrypted(self, key) -> bool:
+        if not self.path.exists():
+            return False
+        with closing(sqlite3.connect(self.path)) as db, db:
+            self._ensure_table(db)
+            item = db.execute("SELECT name, body FROM reviews WHERE id=?", (key,)).fetchone()
+            if item is None:
+                return False
+            return any(str(part).startswith(_ENC_PREFIX) for part in item)
+
     def entries(self):
         if not self.path.exists():
             return []
         with closing(sqlite3.connect(self.path)) as db, db:
             self._ensure_table(db)
-            return db.execute("SELECT id, created, name FROM reviews ORDER BY id DESC").fetchall()
+            rows = db.execute("SELECT id, created, name, body FROM reviews ORDER BY id DESC").fetchall()
+        result = []
+        for key, created, name, body in rows:
+            locked = str(name).startswith(_ENC_PREFIX) or str(body).startswith(_ENC_PREFIX)
+            if str(name).startswith(_ENC_PREFIX):
+                if self.passphrase:
+                    try:
+                        name = "🔒 " + _decrypt(name, self.passphrase)
+                    except ValueError:
+                        name = "🔒 [Зашифровано]"
+                else:
+                    name = "🔒 [Зашифровано]"
+            elif locked:
+                name = "🔒 " + name
+            result.append((key, created, name))
+        return result
 
-    def read(self, key):
+    def read(self, key, passphrase: str | None = None):
         if not self.path.exists():
             raise LookupError("Запись недоступна")
+        pwd = self.passphrase if passphrase is None else passphrase
         with closing(sqlite3.connect(self.path)) as db, db:
             self._ensure_table(db)
             item = db.execute("SELECT name, body, profile, side, findings FROM reviews WHERE id=?", (key,)).fetchone()
             if item is None:
                 raise LookupError("Запись недоступна")
             name, body, profile, side, findings = item
-            body = _decrypt(body, self.passphrase)
-            findings = _decrypt(findings, self.passphrase)
+            name = _decrypt(name, pwd)
+            body = _decrypt(body, pwd)
+            findings = _decrypt(findings, pwd)
             return (name, body, profile, side, json.loads(findings))
 
     def remove(self, key):
