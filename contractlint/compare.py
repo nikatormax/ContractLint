@@ -2,24 +2,15 @@
 from difflib import SequenceMatcher
 from html import escape
 from io import BytesIO
-from itertools import zip_longest
+from .blocks import Change, compare_blocks
 import re
 
 from docx import Document
 
 
 def compare(before, after):
-    def lines(text):
-        return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
-
-    a, b = lines(before), lines(after)
-    changes = []
-    for kind, i, j, k, m in SequenceMatcher(None, a, b).get_opcodes():
-        if kind == "equal":
-            continue
-        for old, new in zip_longest(a[i:j], b[k:m], fillvalue=""):
-            changes.append((old, new))
-    return changes
+    """Preserve the public list-of-pairs API."""
+    return [(change.old, change.new) for change in compare_blocks(before, after)]
 
 
 def highlight(old, new):
@@ -38,15 +29,19 @@ def protocol(changes, before, after):
     doc = Document()
     doc.add_heading("Протокол разногласий · проект", level=1)
     doc.add_paragraph(f"Исходная редакция — {before}\nПредложенная редакция — {after}")
-    doc.add_paragraph("Автоматическое сопоставление строк. Проверьте соответствие пунктов и заполните решение сторон.")
+    doc.add_paragraph("Автоматическое сопоставление фрагментов. Проверьте соответствие пунктов и заполните решение сторон.")
     table = doc.add_table(rows=1, cols=3)
     table.style = "Table Grid"
     for cell, label in zip(table.rows[0].cells, ("Было", "Предлагается", "Решение сторон")):
         cell.text = label
-    for old, new in changes:
+    for entry in changes:
+        change = entry if isinstance(entry, Change) else Change(*entry)
+        old, new = change.old, change.new
         cells = table.add_row().cells
         cells[0].text = old or "Добавление"
         cells[1].text = new or "Исключить"
+        if change.label():
+            cells[1].add_paragraph().add_run(change.label()).italic = True
     data = BytesIO()
     doc.save(data)
     return data.getvalue()

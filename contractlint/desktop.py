@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .analyzer import PROFILES, SIDES, analyze_contract
-from .compare import compare, highlight, protocol
+from .compare import compare_blocks, highlight, protocol
 from .en import summary
 from .extract import extract_text
 from .history import History
@@ -71,7 +71,7 @@ class Window(QMainWindow):
         super().__init__()
         base = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
         self.history = history or History(base / "reviews.sqlite3")
-        self.setWindowTitle("ContractLint   /   0.5.0")
+        self.setWindowTitle("ContractLint   /   0.6.0-beta.1")
         self.resize(1260, 790)
         self.setAcceptDrops(True)
         self.english = False
@@ -90,7 +90,7 @@ class Window(QMainWindow):
         rail.setFixedWidth(244)
         root.addWidget(rail)
         nav.addWidget(plain("ContractLint", "brand"))
-        nav.addWidget(plain("DESKTOP    /    0.5.0", "version"))
+        nav.addWidget(plain("DESKTOP    /    0.6.0-beta.1", "version"))
         nav.addSpacing(15)
         self.button(nav, "+   Открыть договор", "+   Open contract", lambda: self.pick(False), "primary")
         self.button(nav, "Открыть пример", "Try sample", lambda: self.load(EXAMPLE))
@@ -455,7 +455,7 @@ class Window(QMainWindow):
         if EMPTY.search(self.body + body):
             self.error(self.t("Есть страницы без текста. Включите OCR.", "Missing text. Enable OCR."))
             return
-        changes = compare(self.body, body)
+        changes = compare_blocks(self.body, body)
         if not changes:
             QMessageBox.information(self, "ContractLint", self.t("Тексты совпадают.", "Texts match."))
             return
@@ -466,7 +466,10 @@ class Window(QMainWindow):
         layout.addWidget(plain(f"{self.name}    →    {name}   ·   {len(changes)}"))
         output = viewer()
         markup = []
-        for old, new in changes:
+        for item in changes:
+            old, new = item.old, item.new
+            if item.label(self.english):
+                markup.append(f'<tr><td colspan="2"><b>{item.label(self.english)}</b></td></tr>')
             a, b = highlight(old, new)
             markup.append(f'<tr><td width="50%" bgcolor="#ffe9e5">{a or "—"}</td>'
                           f'<td width="50%" bgcolor="#def6ed">{b or "—"}</td></tr>')

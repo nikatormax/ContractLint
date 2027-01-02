@@ -1,10 +1,10 @@
 # ContractLint
 
 [![Tests](https://github.com/nikatormax/ContractLint/actions/workflows/tests.yml/badge.svg)](https://github.com/nikatormax/ContractLint/actions/workflows/tests.yml)
-[![Version](https://img.shields.io/badge/version-0.5.0-17695e)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.6.0--beta.1-17695e)](CHANGELOG.md)
 [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Русский](README.md) · 0.5.0 · [MIT](LICENSE)
+[Русский](README.md) · 0.6.0-beta.1 · [MIT](LICENSE)
 
 A local PySide6 desktop app and Streamlit interface for reviewing Russian-language contracts. Upload a PDF, DOCX or TXT file or try the built-in sample. Switch to English in the sidebar for translated controls and findings. Rules, sample documents, suggested wording and exports are in Russian.
 
@@ -24,7 +24,7 @@ History is opt-in. Save review asks before storing the filename, extracted text,
 
 ## Compare two versions
 
-Open the sample, select **Compare versions**, then **Compare with sample revision**. The [revision](examples/services-v2.txt) changes two lines, adds two and removes one. Upload it as the main file to review its risks. Download the Russian DOCX draft and check the paired lines before filling in the decisions column. Blank lines and repeated spaces are ignored. Reflow or reordering may produce misleading pairs.
+Open the sample, select **Compare versions**, then **Compare with sample revision**. The [revision](examples/services-v2.txt) changes two lines, adds two and removes one. Upload it as the main file to review its risks. Download the Russian DOCX draft and check the paired lines before filling in the decisions column. Blank lines and repeated spaces are ignored. The preview release 0.6.0-beta.1 matches wording, numbered clauses and extracted table rows within numbered annexes. It flags relative moves, renumbering and differences between explicit payment periods with matching day units. Verify duplicates, automatic Word numbering, split clauses and renumbered annexes manually. [Roadmap in Russian](ROADMAP.md).
 
 ![Comparison](docs/compare.png)
 
@@ -32,7 +32,7 @@ Local checks cover labelled Russian tax and registration check digits, bank deta
 
 ## Windows x64 installer
 
-Download **ContractLint-Setup-x64.exe** from [Releases](https://github.com/nikatormax/ContractLint/releases). It is unsigned. Compare the SHA-256 digest with SHA256SUMS.txt. Confirm with **y** to download Python and packages. Open ContractLint from Start. To uninstall, stop the app, remove the shortcut and the folder `%LOCALAPPDATA%\ContractLint-0.5.0`. Keep any saved reports separately.
+Download **ContractLint-Setup-x64.exe** from [Releases](https://github.com/nikatormax/ContractLint/releases/tag/v0.6.0-beta.1). It is unsigned. Compare the SHA-256 digest with SHA256SUMS.txt. Confirm with **y** to download Python and packages. Open ContractLint from Start. To uninstall, stop the app, remove the shortcut and the folder `%LOCALAPPDATA%\ContractLint-0.6.0-beta.1`. Keep any saved reports separately.
 
 ## Quick start
 

@@ -10,7 +10,7 @@ from contractlint.extract import extract_text
 from contractlint.local import suggest
 from contractlint.report import report
 from contractlint.en import summary
-from contractlint.compare import compare, highlight, protocol
+from contractlint.compare import compare_blocks, highlight, protocol
 
 st.set_page_config(page_title="ContractLint", page_icon="📄", layout="wide")
 st.markdown("""<style>
@@ -42,7 +42,7 @@ with st.sidebar:
     def label_for(value):
         return tr(value, labels[value])
 
-    st.caption(tr("0.5.0  /  Локальная проверка", "0.5.0  /  Local review"))
+    st.caption(tr("0.6.0-beta.1  /  Локальная проверка", "0.6.0-beta.1  /  Local review"))
     st.divider()
     profile = st.selectbox(tr("Тип договора", "Contract type"), ["Авто", "Общий", *PROFILES], key="profile", format_func=label_for)
     side = st.radio(tr("Чьи интересы учитывать", "Review perspective"), SIDES, key="side", format_func=label_for)
@@ -155,8 +155,8 @@ with export:
         st.caption(tr("Нет замечаний для экспорта.", "No findings to export."))
 
 def compare_versions():
-    st.caption(tr("Слева исходный файл, справа новая редакция. Сравнивается текст по строкам без учёта оформления.",
-                  "Original on the left, revision on the right. Comparison uses extracted lines and ignores formatting."))
+    st.caption(tr("Слева исходный файл, справа новая редакция. Проверьте сопоставление пунктов и строк таблиц.",
+                  "Original on the left, revision on the right. Verify clause and table row matches."))
     revision = st.file_uploader(tr("Новая редакция", "Revised document"), type=["txt", "docx", "pdf"], key="revision")
     if revision:
         filename, content = revision.name, revision.getvalue()
@@ -177,12 +177,12 @@ def compare_versions():
     if not other.strip() or re.search(r"\[Страница \d+ без текста\]", text + other):
         st.error(tr("Не все страницы прочитаны. Проверьте файлы и OCR.", "Incomplete text. Check both files and OCR."))
         return
-    changes = compare(text, other)
+    changes = compare_blocks(text, other)
     if not changes:
         st.success(tr("Различий в извлечённом тексте нет.", "Extracted text matches."))
         return
-    added = sum(not old for old, new in changes)
-    removed = sum(not new for old, new in changes)
+    added = sum(not item.old for item in changes)
+    removed = sum(not item.new for item in changes)
     edited = len(changes) - added - removed
     st.write(tr(f"Изменено {edited}  ·  Добавлено {added}  ·  Удалено {removed}",
                 f"Edited {edited}  ·  Added {added}  ·  Removed {removed}"))
@@ -191,7 +191,10 @@ def compare_versions():
     left, right = st.columns(2)
     left.text(name)
     right.text(filename)
-    for old, new in changes:
+    for item in changes:
+        old, new = item.old, item.new
+        if item.label(english):
+            st.caption(item.label(english))
         a, b = highlight(old, new)
         left, right = st.columns(2)
         left.html(f'<div class="revision old">{a or "—"}</div>')

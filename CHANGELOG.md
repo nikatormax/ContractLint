@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0-beta.1
+
+Предварительная версия. Сравнение учитывает перенос и перенумерацию пунктов, показывает изменение срока оплаты. Проверяйте сопоставление вручную. Установщик Windows x64 требует интернета и не имеет цифровой подписи.
+
+- Compare clauses and paragraphs by text and topic, match table rows by identifying cell and keep numbered annexes separate.
+- Show relative moves, renumbering and comparable payment periods in both interfaces and draft DOCX files. Preserve the existing compare() pairs and saved reviews.
+
 ## 0.5.0
 
 - Native PySide6 desktop client with Russian and English controls, light and dark themes and drag-and-drop.
