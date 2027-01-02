@@ -8,20 +8,26 @@ import sys
 from PySide6.QtCore import Qt, QThread, Signal, QStandardPaths, QSize
 from PySide6.QtGui import QColor, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
+    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
+    QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QSpinBox,
     QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from . import __version__
 from .analyzer import PROFILES, SIDES, analyze_contract, detect_type
-from .anonymize import anonymize
+from .anonymize import anonymize, deanonymize
+from .batch import review_batch
 from .compare import compare_blocks, highlight, protocol, protocol_pdf, protocol_xlsx, summarize_terms
+from .docset import check_document_set
 from .en import summary
 from .extract import extract_text
 from .history import History
-from .profiles import load_profile
+from .local import suggest
+from .passport import calculate_penalty, export_passport, extract_passport
+from .profiles import DEFAULT_PROFILE, dump_profile, load_profile
 from .report import report
-from .word_comments import annotate_docx
+from .word_comments import annotate_docx, export_track_changes_docx
 
 LEVELS = ["Высокий", "Средний", "Низкий"]
 COLORS = ["#bc4145", "#a56311", "#2865ab"]
@@ -33,6 +39,7 @@ EMPTY = re.compile(r"\[Страница \d+ без текста\]")
 class Reader(QThread):
     loaded = Signal(str, str, bytes)
     progress = Signal(int, int)
+    cancelled = Signal()
     failed = Signal(str)
 
     def __init__(self, path, ocr, parent):
@@ -42,10 +49,21 @@ class Reader(QThread):
     def run(self):
         try:
             raw = self.path.read_bytes()
-            body = extract_text(self.path.name, raw, self.ocr, progress=self.progress.emit)
+            body = extract_text(
+                self.path.name,
+                raw,
+                self.ocr,
+                progress=self.progress.emit,
+                cancel_check=self.isInterruptionRequested,
+            )
+            if self.isInterruptionRequested():
+                self.cancelled.emit()
+                return
             if not EMPTY.sub("", body).strip():
                 raise ValueError("Нет текста / No text. PDF: OCR?")
             self.loaded.emit(self.path.name, body, raw)
+        except InterruptedError:
+            self.cancelled.emit()
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -77,8 +95,8 @@ class Window(QMainWindow):
         super().__init__()
         base = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
         self.history = history or History(base / "reviews.sqlite3")
-        self.setWindowTitle("ContractLint   /   0.6.2")
-        self.resize(1260, 790)
+        self.setWindowTitle(f"ContractLint   /   {__version__}")
+        self.resize(1280, 800)
         self.setAcceptDrops(True)
         self.english = False
         self.name = self.body = ""
@@ -88,28 +106,31 @@ class Window(QMainWindow):
         self.reader = None
         self.current_history_id = None
         self.custom_profile = None
+        self.ollama_model = ""
+
         root = QHBoxLayout()
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         self.setCentralWidget(panel(root, "workspace"))
         nav = QVBoxLayout()
         nav.setContentsMargins(18, 25, 18, 20)
-        nav.setSpacing(11)
-        rail = panel(nav, "rail")
-        rail.setFixedWidth(244)
-        root.addWidget(rail)
+        nav.setSpacing(10)
+        self.rail = panel(nav, "rail")
+        self.rail.setFixedWidth(250)
+        root.addWidget(self.rail)
         nav.addWidget(plain("ContractLint", "brand"))
-        nav.addWidget(plain("DESKTOP    /    0.6.2", "version"))
-        nav.addSpacing(15)
+        nav.addWidget(plain(f"DESKTOP    /    {__version__}", "version"))
+        nav.addSpacing(10)
         self.button(nav, "+   Открыть договор", "+   Open contract", lambda: self.pick(False), "primary")
         self.button(nav, "Открыть пример", "Try sample", lambda: self.load(EXAMPLE))
+        self.button(nav, "Комплект / Пакет", "Doc set / Batch", self.show_multi_docs)
         self.ocr = QCheckBox("OCR  ·  PDF")
         nav.addWidget(self.ocr)
         self.button(nav, "Профиль компании", "Company profile", self.choose_profile)
         self.profile_note = plain("", "muted")
         self.profile_note.setWordWrap(True)
         nav.addWidget(self.profile_note)
-        nav.addSpacing(10)
+        nav.addSpacing(6)
         self.label(nav, "История", "History", "heading")
         self.saved = QListWidget()
         self.saved.itemClicked.connect(self.restore)
@@ -137,14 +158,24 @@ class Window(QMainWindow):
         main.addLayout(top)
         self.title = plain("", "title")
         self.title.setMinimumWidth(80)
-        self.title.setMaximumWidth(460)
+        self.title.setMaximumWidth(400)
         top.addWidget(self.title, 1)
+        self.cancel_btn = self.button(top, "Отмена", "Cancel", self.cancel_load)
+        self.cancel_btn.setVisible(False)
+        self.passport_btn = self.button(top, "Паспорт", "Passport", self.show_passport)
         self.diff = self.button(top, "Сравнить", "Compare", lambda: self.pick(True))
         self.mask = self.button(top, "Обезличить", "Anonymize", self.show_anonymized)
         self.export = self.button(top, "Экспорт", "Export", self.download, "primary")
-        self.button(top, "Закрыть файл", "Close file", self.clear)
+        self.close_btn = self.button(top, "Закрыть файл", "Close file", self.clear)
+
+        self.body_controls = QWidget()
+        body_layout = QVBoxLayout(self.body_controls)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(14)
+        main.addWidget(self.body_controls, 1)
+
         tools = QHBoxLayout()
-        main.addLayout(tools)
+        body_layout.addLayout(tools)
         self.label(tools, "Договор", "Contract")
         self.profile = QComboBox()
         tools.addWidget(self.profile, 1)
@@ -157,7 +188,7 @@ class Window(QMainWindow):
         self.search.textChanged.connect(self.refresh)
         tools.addWidget(self.search, 1)
         totals = QHBoxLayout()
-        main.addLayout(totals)
+        body_layout.addLayout(totals)
         self.metrics = []
         for color in ["#128473", *COLORS]:
             item = plain("", "metric")
@@ -166,7 +197,7 @@ class Window(QMainWindow):
             self.metrics.append(item)
             totals.addWidget(item, 1)
         split = QSplitter()
-        main.addWidget(split, 1)
+        body_layout.addWidget(split, 1)
         left = QVBoxLayout()
         right = QVBoxLayout()
         for layout in (left, right):
@@ -179,6 +210,7 @@ class Window(QMainWindow):
         right.addLayout(buttons)
         self.label(buttons, "Замечания", "Findings", "heading")
         buttons.addStretch()
+        self.ollama_btn = self.button(buttons, "ИИ-редакция", "Ollama draft", self.draft_with_ollama)
         self.button(buttons, "↑", "↑", lambda: self.step(-1))
         self.button(buttons, "↓", "↓", lambda: self.step(1))
         self.listing = QListWidget()
@@ -250,14 +282,14 @@ class Window(QMainWindow):
         self.setStyleSheet(f"""
             QWidget {{color:{ink}; font:14px 'Segoe UI';}}
             #workspace, QDialog {{background:{bg};}}
-            #rail, QListWidget, QTextEdit, QPushButton, QComboBox, #metric, QComboBox QAbstractItemView {{
+            #rail, QListWidget, QTextEdit, QPushButton, QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox, #metric, QComboBox QAbstractItemView {{
                 background:{card}; border:1px solid {line};border-radius:9px;}}
             #rail {{border-radius:0;}}
             #brand,#title {{font-size:23px;font-weight:700;}}
             #heading,#metric {{font-size:16px;font-weight:600;}}
             #metric {{padding:14px 0;}}
             #version,#muted {{color:{muted};font-size:12px;}}
-            QPushButton,QComboBox {{padding:8px 12px;}}
+            QPushButton,QComboBox,QLineEdit,QSpinBox,QDoubleSpinBox {{padding:7px 11px;}}
             QPushButton:hover {{background:{selected};}}
             QPushButton#primary {{background:#087968;color:white;border:0;font-weight:600;}}
             QPushButton#primary:hover {{background:#086152;}}
@@ -302,9 +334,11 @@ class Window(QMainWindow):
             self.title.setText(self.t("Проверка договора", "Contract review"))
         active = (self.custom_profile.get("name") or "—") if self.custom_profile else ""
         self.profile_note.setText(self.t("Активен профиль: ", "Active profile: ") + active if active else "")
-        self.store.setEnabled(bool(self.body))
-        self.diff.setEnabled(bool(self.body))
-        self.mask.setEnabled(bool(self.body))
+        has_doc = bool(self.body)
+        self.store.setEnabled(has_doc)
+        self.passport_btn.setEnabled(has_doc)
+        self.diff.setEnabled(has_doc)
+        self.mask.setEnabled(has_doc)
         self.export.setEnabled(bool(self.rows))
         counts = Counter(r["severity"] for r in self.rows)
         for i, label in enumerate(self.metrics):
@@ -322,6 +356,7 @@ class Window(QMainWindow):
             and (not query or query in (r["Раздел"] + " " + r["Замечание"] + " " + r["Фрагмент"]).lower())
         ]
         self.visible_rows.sort(key=lambda r: LEVELS.index(r["severity"]) if r["severity"] in LEVELS else len(LEVELS))
+        self.ollama_btn.setEnabled(bool(self.visible_rows))
         for row in self.visible_rows:
             i = LEVELS.index(row["severity"]) if row["severity"] in LEVELS else 1
             title = summary(row)[0] if self.english else row["Раздел"]
@@ -378,6 +413,18 @@ class Window(QMainWindow):
             lines.append(self.t("Нет привязки к фрагменту.", "No matching passage."))
         self.details.setPlainText("\n\n".join(lines))
 
+    def _set_busy(self, busy: bool):
+        self.rail.setEnabled(not busy)
+        self.body_controls.setEnabled(not busy)
+        for btn in (self.passport_btn, self.diff, self.mask, self.export, self.close_btn):
+            btn.setVisible(not busy)
+        self.cancel_btn.setVisible(busy)
+
+    def cancel_load(self):
+        if self.reader is not None:
+            self.reader.requestInterruption()
+            self.note.setText(self.t("Отмена чтения…", "Canceling…"))
+
     def pick(self, revision):
         path, _ = QFileDialog.getOpenFileName(self, self.t("Открыть файл", "Open file"), "",
                                               "PDF, DOCX, TXT (*.pdf *.docx *.txt)")
@@ -387,25 +434,25 @@ class Window(QMainWindow):
     def load(self, path, revision=False):
         if self.reader is not None:
             return
-        self.centralWidget().setEnabled(False)
+        self._set_busy(True)
         self.note.setText(self.t("Читаю файл…", "Reading file…"))
         self.reader = Reader(path, self.ocr.isChecked(), self)
         self.reader.failed.connect(self.error)
+        self.reader.cancelled.connect(lambda: self.note.setText(self.t("Чтение отменено.", "Reading canceled.")))
         self.reader.progress.connect(lambda cur, tot: self.note.setText(self.t(f"Страница {cur} из {tot}…", f"Page {cur} of {tot}…")))
         self.reader.loaded.connect(self.comparison_loaded if revision else self.opened)
         self.reader.finished.connect(self.ready)
-
         self.reader.start()
 
     def ready(self):
         self.reader.deleteLater()
         self.reader = None
-        self.centralWidget().setEnabled(True)
-        if self.note.text() in ("Читаю файл…", "Reading file…"):
-            self.refresh()
+        self._set_busy(False)
+        self.refresh()
 
     def closeEvent(self, event):
         if self.reader is not None:
+            self.reader.requestInterruption()
             event.ignore()
         else:
             event.accept()
@@ -424,7 +471,7 @@ class Window(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        if self.centralWidget().isEnabled():
+        if self.reader is None:
             self.load(Path(event.mimeData().urls()[0].toLocalFile()))
             event.acceptProposedAction()
 
@@ -449,7 +496,6 @@ class Window(QMainWindow):
         use_enc = self.encrypt_history.isChecked()
         if use_enc:
             if not self.history.passphrase:
-                from PySide6.QtWidgets import QInputDialog
                 pwd, ok = QInputDialog.getText(
                     self, "ContractLint",
                     self.t("Пароль для шифрования истории (AES-256-GCM):", "Password for history encryption (AES-256-GCM):"),
@@ -486,7 +532,6 @@ class Window(QMainWindow):
                 raise ValueError("password_required")
             record = self.history.read(key)
         except ValueError:
-            from PySide6.QtWidgets import QInputDialog
             pwd, ok = QInputDialog.getText(
                 self, "ContractLint",
                 self.t("Введите пароль записи:", "Enter entry password:"),
@@ -534,38 +579,245 @@ class Window(QMainWindow):
                 self.error(exc)
 
     def download(self):
-        from PySide6.QtWidgets import QInputDialog
         options = ["DOCX", "PDF", "CSV"]
         if self.raw_bytes and self.name.lower().endswith(".docx"):
-            options.append("DOCX (комментарии)")
+            options.extend(["DOCX (комментарии)", "DOCX (правки Track Changes)"])
         fmt, ok = QInputDialog.getItem(self, "ContractLint", self.t("Все замечания", "All findings"),
                                         options, 0, False)
         if ok:
             if fmt == "DOCX (комментарии)":
                 self.write_file("ContractLint-comments.docx", lambda: annotate_docx(self.raw_bytes, self.rows))
+            elif fmt == "DOCX (правки Track Changes)":
+                self.write_file("ContractLint-track-changes.docx", lambda: export_track_changes_docx(self.raw_bytes, self.rows))
             else:
                 self.write_file("ContractLint." + fmt.lower(), lambda: report(self.rows, self.name, fmt.lower()))
 
-    def choose_profile(self):
-        if self.custom_profile:
-            name = self.custom_profile.get("name") or "—"
-            if QMessageBox.question(self, "ContractLint",
-                                    self.t(f"Отключить профиль «{name}»?", f"Disable profile “{name}”?"),
-                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
-                self.set_profile(None)
+    def draft_with_ollama(self):
+        idx = self.listing.currentRow()
+        if idx < 0 or idx >= len(self.visible_rows):
             return
-        path, _ = QFileDialog.getOpenFileName(self, self.t("Профиль компании", "Company profile"),
-                                              str(EXAMPLE.parent), "JSON (*.json)")
-        if path:
-            try:
-                self.set_profile(load_profile(Path(path).read_text(encoding="utf-8-sig")))
-            except Exception as exc:
-                self.error(self.t("Не удалось загрузить профиль. ", "Could not load profile. ") + str(exc))
+        model, ok = QInputDialog.getText(
+            self, "ContractLint · Ollama",
+            self.t("Имя локальной модели Ollama (127.0.0.1:11434, с обезличиванием цитаты):",
+                   "Local Ollama model name (127.0.0.1:11434, quote anonymized):"),
+            QLineEdit.Normal,
+            self.ollama_model or "qwen2.5:7b",
+        )
+        if not ok or not model.strip():
+            return
+        self.ollama_model = model.strip()
+        row = self.visible_rows[idx]
+        try:
+            payload = dict(row)
+            mapping = {}
+            if payload.get("Фрагмент"):
+                payload["Фрагмент"], mapping = anonymize(payload["Фрагмент"])
+            reply = suggest(self.ollama_model, payload)
+            row["Вариант"] = (deanonymize(reply, mapping) if mapping else reply).strip()
+            self.locate(idx)
+        except Exception as exc:
+            self.error(self.t("Ошибка Ollama: ", "Ollama error: ") + str(exc))
+
+    def choose_profile(self):
+        cur = dict(self.custom_profile or DEFAULT_PROFILE)
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.t("Корпоративный профиль правил", "Company rule profile"))
+        dialog.resize(540, 420)
+        layout = QVBoxLayout(dialog)
+        form = QFormLayout()
+
+        name_ed = QLineEdit(str(cur.get("name", "")))
+        adv_sp = QDoubleSpinBox()
+        adv_sp.setRange(0, 100)
+        adv_sp.setValue(float(cur.get("max_advance_pct") or 0))
+        days_sp = QSpinBox()
+        days_sp.setRange(0, 3650)
+        days_sp.setValue(int(cur.get("max_payment_days") or 0))
+        war_sp = QSpinBox()
+        war_sp.setRange(0, 600)
+        war_sp.setValue(int(cur.get("min_warranty_months") or 0))
+        pen_sp = QDoubleSpinBox()
+        pen_sp.setDecimals(3)
+        pen_sp.setSingleStep(0.05)
+        pen_sp.setRange(0, 100)
+        pen_sp.setValue(float(cur.get("max_penalty_pct") or 0))
+        ren_cb = QCheckBox(self.t("Запретить автопролонгацию", "Prohibit auto-renewal"))
+        ren_cb.setChecked(bool(cur.get("forbid_auto_renewal", True)))
+        req_ed = QLineEdit(", ".join(cur.get("required_terms", [])))
+        forb_ed = QLineEdit(", ".join(cur.get("forbidden_phrases", [])))
+
+        form.addRow(self.t("Название:", "Name:"), name_ed)
+        form.addRow(self.t("Макс. аванс (%):", "Max advance (%):"), adv_sp)
+        form.addRow(self.t("Макс. срок оплаты (дн.):", "Max payment (days):"), days_sp)
+        form.addRow(self.t("Мин. гарантия (мес.):", "Min warranty (months):"), war_sp)
+        form.addRow(self.t("Макс. пеня (%/день):", "Max penalty (%/day):"), pen_sp)
+        form.addRow("", ren_cb)
+        form.addRow(self.t("Обязательные слова (через ,):", "Required terms (,):"), req_ed)
+        form.addRow(self.t("Запрещённые фразы (через ,):", "Forbidden phrases (,):"), forb_ed)
+        layout.addLayout(form)
+
+        def collect():
+            return load_profile(dump_profile({
+                "name": name_ed.text().strip() or "Стандарт компании",
+                "max_advance_pct": adv_sp.value(),
+                "max_payment_days": days_sp.value(),
+                "min_warranty_months": war_sp.value(),
+                "max_penalty_pct": pen_sp.value(),
+                "forbid_auto_renewal": ren_cb.isChecked(),
+                "required_terms": [s.strip() for s in req_ed.text().split(",") if s.strip()],
+                "forbidden_phrases": [s.strip() for s in forb_ed.text().split(",") if s.strip()],
+            }))
+
+        def load_json():
+            path, _ = QFileDialog.getOpenFileName(dialog, "JSON", str(EXAMPLE.parent), "JSON (*.json)")
+            if path:
+                try:
+                    p = load_profile(Path(path).read_text(encoding="utf-8-sig"))
+                    name_ed.setText(p["name"])
+                    adv_sp.setValue(float(p["max_advance_pct"] or 0))
+                    days_sp.setValue(int(p["max_payment_days"] or 0))
+                    war_sp.setValue(int(p["min_warranty_months"] or 0))
+                    pen_sp.setValue(float(p["max_penalty_pct"] or 0))
+                    ren_cb.setChecked(bool(p["forbid_auto_renewal"]))
+                    req_ed.setText(", ".join(p["required_terms"]))
+                    forb_ed.setText(", ".join(p["forbidden_phrases"]))
+                except Exception as exc:
+                    self.error(exc)
+
+        row_btns = QHBoxLayout()
+        apply_btn = QPushButton(self.t("Применить", "Apply"))
+        apply_btn.setObjectName("primary")
+        apply_btn.clicked.connect(lambda: (self.set_profile(collect()), dialog.accept()))
+        load_btn = QPushButton(self.t("Загрузить JSON…", "Load JSON…"))
+        load_btn.clicked.connect(load_json)
+        save_btn = QPushButton(self.t("Сохранить JSON…", "Save JSON…"))
+        save_btn.clicked.connect(lambda: self.write_file("company-profile.json", lambda: dump_profile(collect()).encode("utf-8")))
+        off_btn = QPushButton(self.t("Отключить", "Disable"))
+        off_btn.clicked.connect(lambda: (self.set_profile(None), dialog.accept()))
+        for b in (apply_btn, load_btn, save_btn, off_btn):
+            row_btns.addWidget(b)
+        layout.addLayout(row_btns)
+        dialog.exec()
 
     def set_profile(self, profile):
         self.custom_profile = profile
         self.review()
         self.refresh()
+
+    def show_passport(self):
+        if not self.body:
+            return
+        card = extract_passport(self.body)
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.t("Паспорт договора и калькулятор неустойки", "Contract passport & penalty calculator"))
+        dialog.resize(880, 620)
+        layout = QVBoxLayout(dialog)
+        box = viewer()
+        rows_html = "".join(
+            f"<tr><td bgcolor='#e9eef2'><b>{escape(r['Поле'])}</b></td>"
+            f"<td bgcolor='#ffffff'>{escape(r['Значение'])}</td>"
+            f"<td bgcolor='#f7f9fb'>{escape(r['Пункт'])}</td></tr>"
+            for r in card
+        )
+        box.setHtml(f'<table width="100%" cellpadding="7" style="color:#192d37">{rows_html}</table>')
+        layout.addWidget(box, 1)
+
+        calc_row = QHBoxLayout()
+        amt = QDoubleSpinBox()
+        amt.setRange(0, 1e12)
+        amt.setDecimals(2)
+        amt.setValue(1_000_000)
+        rate = QDoubleSpinBox()
+        rate.setRange(0, 100)
+        rate.setDecimals(3)
+        rate.setSingleStep(0.05)
+        rate.setValue(0.1)
+        days = QSpinBox()
+        days.setRange(0, 3650)
+        days.setValue(30)
+        cap = QDoubleSpinBox()
+        cap.setRange(0, 100)
+        cap.setValue(10)
+        result_lbl = plain("", "heading")
+
+        def recalc():
+            res = calculate_penalty(amt.value(), rate.value(), days.value(), cap.value() or None)
+            result_lbl.setText(res["formula"])
+
+        for lbl, w in (("Сумма:", amt), ("%/день:", rate), ("Дней:", days), ("Предел %:", cap)):
+            calc_row.addWidget(plain(lbl))
+            calc_row.addWidget(w)
+            w.valueChanged.connect(lambda *_: recalc())
+        layout.addLayout(calc_row)
+        layout.addWidget(result_lbl)
+        recalc()
+
+        exp = QHBoxLayout()
+        for fmt in ("XLSX", "DOCX", "JSON"):
+            b = QPushButton(f"Паспорт · {fmt}")
+            b.clicked.connect(lambda _, f=fmt.lower(): self.write_file(f"passport.{f}", lambda: export_passport(card, self.name, f)))
+            exp.addWidget(b)
+        layout.addLayout(exp)
+        dialog.exec()
+
+    def show_multi_docs(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self,
+            self.t("Выберите 2+ файлов (комплект или пакет договоров)", "Select 2+ files (document set or batch)"),
+            "",
+            "PDF, DOCX, TXT (*.pdf *.docx *.txt)",
+        )
+        if not paths:
+            return
+        mode, ok = QInputDialog.getItem(
+            self,
+            "ContractLint",
+            self.t("Режим проверки выбранных файлов:", "Mode for selected files:"),
+            [self.t("Сверка комплекта (Договор + Спецификация + УПД/Счёт)", "Cross-check document set"),
+             self.t("Пакетный реестр рисков (несколько договоров → XLSX)", "Batch risk registry (→ XLSX)")],
+            0,
+            False,
+        )
+        if not ok:
+            return
+        files = [(Path(p).name, Path(p).read_bytes()) for p in paths]
+        dialog = QDialog(self)
+        dialog.resize(900, 560)
+        layout = QVBoxLayout(dialog)
+        box = viewer()
+        layout.addWidget(box, 1)
+
+        if "комплект" in mode.lower() or "document set" in mode.lower():
+            dialog.setWindowTitle(self.t("Сверка комплекта документов", "Document set check"))
+            docs = [(n, extract_text(n, raw, self.ocr.isChecked())) for n, raw in files]
+            issues = check_document_set(docs)
+            if not issues:
+                box.setPlainText(self.t("Расхождений между документами комплекта не обнаружено.", "No cross-document discrepancies found."))
+            else:
+                lines = [
+                    f"[{r['severity']}] {r['Раздел']}: {r['Замечание']}\n  • {r['Документ 1']}: {r['Фрагмент 1']}\n  • {r['Документ 2']}: {r['Фрагмент 2']}"
+                    for r in issues
+                ]
+                box.setPlainText("\n\n".join(lines))
+        else:
+            dialog.setWindowTitle(self.t("Пакетная проверка договоров", "Batch contract review"))
+            reg, xlsx_bytes = review_batch(
+                files,
+                ocr=self.ocr.isChecked(),
+                profile=PROFILES_RU[self.profile.currentIndex()],
+                side=SIDES[self.side.currentIndex()],
+                custom_profile=self.custom_profile,
+            )
+            lines = [
+                f"{r['Файл']}  ·  {r['Тип']}  ·  Замечаний: {r['Всего']} (В:{r['Высокий']} / С:{r['Средний']} / Н:{r['Низкий']})\n  Стороны: {r['Стороны']}  |  Цена: {r['Цена / лимит']}\n  Риски: {r['Ключевые риски']}"
+                for r in reg
+            ]
+            box.setPlainText("\n\n".join(lines))
+            btn = QPushButton(self.t("Сохранить реестр рисков · XLSX", "Save risk registry · XLSX"))
+            btn.setObjectName("primary")
+            btn.clicked.connect(lambda: self.write_file("ContractLint-registry.xlsx", lambda: xlsx_bytes))
+            layout.addWidget(btn)
+        dialog.exec()
 
     def show_anonymized(self):
         if not self.body:

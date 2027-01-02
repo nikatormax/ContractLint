@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0
+
+Крупное обновление: паспорт договора и калькулятор неустойки, сверка комплекта документов и пакетный реестр рисков, арифметическая проверка таблиц, оценка асимметрии условий по стороне, детализация правок/комментариев Word и экспорт предлагаемых правок в режиме Track Changes.
+
+- Extract a structured **Contract Passport** (number, date, parties, INN/KPP, signers, price, VAT, advance, payment/delivery terms, warranty, penalty, auto-renewal, jurisdiction, annexes) with XLSX, DOCX, and JSON export, plus an interactive **Penalty Calculator** with grace days and caps.
+- Cross-check **Document Sets** (Contract + Specification + Addendum + UPD/Act/Invoice) for contract numbers, INNs, bank accounts, VAT rates, and item quantities (accounting for addenda), and run **Batch Reviews** across multiple files with XLSX risk registry export.
+- Verify **price table arithmetic** (`price × qty`, subtotals, VAT %, and grand totals), evaluate **perspective-aware risk asymmetry** (asymmetric penalty caps, unilateral set-off, one-sided exit fees, and Art. 406.1 tax indemnities), show **detailed DOCX Track Changes** (deleted/inserted snippets, author, date) and leftover **Word comments**, and export suggested redactions as native OOXML **Track Changes (`<w:del>`/`<w:ins>`)**.
+- Add visual Company Profile editors in both Desktop and Web UIs, cooperative PDF/OCR **Cancel** and anonymized **Ollama drafts** in the Desktop client, unified `__version__`, `.gitattributes`, and Node 24 GitHub Actions (`v7`/`v8`).
+
 ## 0.6.2
 
 Улучшения по результатам проверки реальных многостраничных договоров поставки: поддержка правок рецензирования Word (Track Changes), точное распознавание `ИНН/КПП` и ФИО в косвенных падежах, устранение ложных срабатываний на потолках неустойки и блоках подписей.

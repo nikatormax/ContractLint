@@ -159,8 +159,10 @@ def test_docx_track_changes_extracted_and_flagged():
     buf = BytesIO()
     doc.save(buf)
     extracted = extract_text("tc.docx", buf.getvalue())
-    assert "50 рабочих дней." in extracted
-    assert "30 календарных" not in extracted
+    body_only = extracted.split("[Непринятая правка Word")[0]
+    assert "50 рабочих дней." in body_only
+    assert "30 календарных" not in body_only
+    assert "-«30 календарных»" in extracted
     findings = analyze_contract(extracted)
     assert any(f["rule_id"] == "track_changes" and f["Пункт"] == "4.26" for f in findings)
 

@@ -30,7 +30,7 @@ def blocks(text):
     result = []
     annex = ""
     for raw in text.splitlines():
-        raw = raw.replace("[Непринятая правка Word]", "")
+        raw = re.sub(r"\s*\[(?:Непринятая правка|Комментарий) Word[^\]]*\]", "", raw)
         line = " ".join(raw.split())
         if not line:
             continue

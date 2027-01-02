@@ -8,6 +8,12 @@ SECTIONS = {
 FINDINGS = {
     "placeholder": ("Unfilled field", "Check blanks and template variables before signing."),
     "track_changes": ("Unaccepted Word edits", "This passage contains unaccepted Track Changes in Word. Accept or reject edits before signing."),
+    "word_comment": ("Word comment", "A reviewer comment remains in the DOCX file. Review and remove working comments before signing."),
+    "table_math": ("Table arithmetic mismatch", "A line item product, subtotal, VAT, or grand total in the price table does not add up."),
+    "penalty_asymmetry": ("Asymmetric penalty caps", "Penalty caps differ substantially between the parties. Check balance of liability."),
+    "unilateral_setoff": ("Unilateral set-off", "One party can withhold damages or penalties directly from payments due."),
+    "termination_fee_asymmetry": ("One-sided termination fee", "An exit fee for unilateral termination applies to only one party."),
+    "tax_indemnity": ("Tax indemnity clause", "The contract includes a tax loss indemnity clause (Art. 406.1 Civil Code)."),
     "identifier": ("Party or bank details", "Check the number length and tax or registration check digits."),
     "party_conflict": ("Inconsistent identifiers", "Compare the identifiers given for this party."),
     "invalid_date": ("Invalid calendar date", "Verify the day, month and year."),

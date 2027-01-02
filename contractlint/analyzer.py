@@ -155,6 +155,11 @@ INITIAL_END = re.compile(r"(?:^|[\s/.])[А-ЯЁ]\.$")
 def clauses(text):
     point = ""
     for line in text.splitlines():
+        if " | " in line:
+            part = line.strip()
+            if part:
+                yield point, part, " ".join(part.lower().split())
+            continue
         raw_parts = [p.strip() for p in re.split(r"(?<=[!?;])\s+|(?<!\b[пП]\.)(?<=[^\d]\.)\s+(?=[А-ЯЁ0-9])", line) if p.strip()]
         parts = []
         for part in raw_parts:
@@ -237,6 +242,83 @@ def analyze_contract(text, profile="Общий", side="Обе стороны", c
         add("termination_balance", "Расторжение", "Высокий" if side not in (holder, SIDES[0]) else "Средний",
             "Явное право на отказ найдено только у одной стороны.",
             "Сверьте права сторон, сроки уведомления и порядок расчётов.", row)
+
+    _CUSTOMER_RE = r"\b(?:заказчик|покупатель|арендатор)\w*"
+    _CONTRACTOR_RE = r"\b(?:исполнитель|подрядчик|поставщик|арендодатель)\w*"
+
+    def _risk_for(advantaged_side: str) -> str:
+        if side == SIDES[0]:
+            return "Средний"
+        return "Низкий" if side == advantaged_side else "Высокий"
+
+    # 1. Penalty cap asymmetry between Customer and Contractor
+    cust_caps, contr_caps = [], []
+    for row in liability:
+        cap_m = re.search(r"\b(?:не\s+более|не\s+свыше|не\s+может\s+превышать)\s+(\d+(?:[.,]\d+)?)\s*%", row[2])
+        if not cap_m:
+            continue
+        cap_val = float(cap_m.group(1).replace(",", "."))
+        payer_m = re.search(r"\b(заказчик|покупатель|арендатор|исполнитель|подрядчик|поставщик|арендодатель)\s+(?:уплачивает|выплачивает|оплачивает|обязан\s+(?:уплатить|оплатить))", row[2])
+        if payer_m:
+            if payer_m.group(1) in ("заказчик", "покупатель", "арендатор"):
+                cust_caps.append((cap_val, row))
+            else:
+                contr_caps.append((cap_val, row))
+    if cust_caps and contr_caps:
+        min_cust = min(c[0] for c in cust_caps)
+        max_cust = max(c[0] for c in cust_caps)
+        min_contr = min(c[0] for c in contr_caps)
+        max_contr = max(c[0] for c in contr_caps)
+        if max_contr > max_cust * 1.5:
+            row_ref = max(contr_caps, key=lambda x: x[0])[1]
+            add("penalty_asymmetry", "Асимметрия неустойки", _risk_for(SIDES[1]),
+                f"Предел неустойки исполнителя/поставщика ({max_contr:g}%) выше предела заказчика/покупателя ({max_cust:g}%).",
+                "Уравняйте верхние пределы неустойки сторон.", row_ref)
+        elif max_cust > max_contr * 1.5 or min_contr < min_cust * 0.5:
+            row_ref = max(cust_caps, key=lambda x: x[0])[1]
+            add("penalty_asymmetry", "Асимметрия неустойки", _risk_for(SIDES[2]),
+                f"Предел неустойки сторон несимметричен: у покупателя/заказчика до {max_cust:g}%, у поставщика/исполнителя от {min_contr:g}% до {max_contr:g}%.",
+                "Проверьте баланс пределов неустойки по обязательствам сторон.", row_ref)
+
+    # 2. Unilateral set-off / withholding from payment
+    setoff_holders = {}
+    for row in rows:
+        if re.search(r"\b(?:произвести\s+зач[её]т|удержать\s+из|удерживать\s+из)\b[^!?]{0,180}\b(?:оплат|стоимост|вознагражден|причитающ)", row[2]):
+            has_c = bool(re.search(_CUSTOMER_RE, row[2]))
+            has_p = bool(re.search(_CONTRACTOR_RE, row[2]))
+            c_subj = bool(re.search(_CUSTOMER_RE + r"[^!?]{0,100}\b(?:вправе|имеет\s+право)\b[^!?]{0,60}\b(?:произвести\s+зач[её]т|зач[её]т|удерж)", row[2]))
+            p_subj = bool(re.search(_CONTRACTOR_RE + r"[^!?]{0,100}\b(?:вправе|имеет\s+право)\b[^!?]{0,60}\b(?:произвести\s+зач[её]т|зач[её]т|удерж)", row[2]))
+            if c_subj or (has_c and not has_p):
+                setoff_holders[SIDES[1]] = row
+            elif p_subj or (has_p and not has_c):
+                setoff_holders[SIDES[2]] = row
+    if len(setoff_holders) == 1:
+        holder, row = next(iter(setoff_holders.items()))
+        add("unilateral_setoff", "Односторонний зачёт", _risk_for(holder),
+            f"Право удерживать убытки/неустойку из оплаты закреплено за стороной «{holder}».",
+            "Проверьте условие о бесспорном удержании и необходимость предварительного согласования.", row)
+
+    # 3. One-sided exit fee (плата за односторонний отказ, ст. 310 ГК РФ)
+    fee_payers = {}
+    for row in rows:
+        if re.search(r"\bплат[ауы]\s+за\s+(?:односторонний\s+)?отказ\b", row[2]):
+            if re.search(_CONTRACTOR_RE + r"\s+обязуется\s+выплатить", row[2]):
+                fee_payers[SIDES[2]] = row
+            elif re.search(_CUSTOMER_RE + r"\s+обязуется\s+выплатить", row[2]):
+                fee_payers[SIDES[1]] = row
+    if len(fee_payers) == 1:
+        payer, row = next(iter(fee_payers.items()))
+        advantaged = SIDES[1] if payer == SIDES[2] else SIDES[2]
+        add("termination_fee_asymmetry", "Плата за отказ", _risk_for(advantaged),
+            f"Плата за немотивированный односторонний отказ установлена только для стороны «{payer}».",
+            "Проверьте зеркальность платы за отказ от договора для обеих сторон.", row)
+
+    # 4. Unilateral tax indemnity (налоговая оговорка ст. 406.1 ГК РФ)
+    tax_rows = [r for r in rows if re.search(r"\b(?:406\.1|отказа\s+в\s+применении\s+налоговых\s+вычетов|доначисленных\s+с\s+сумм)\b", r[2])]
+    if tax_rows:
+        add("tax_indemnity", "Налоговая оговорка", _risk_for(SIDES[1]),
+            "Включена оговорка о возмещении налоговых потерь (ст. 406.1 ГК РФ).",
+            "Проверьте основания возмещения, обязанность обжалования актов ФНС и предел выплат.", tax_rows[0])
 
     if profile == "Авто":
         profile = detect_type(text)

@@ -30,41 +30,109 @@ def read_scan(content, index):
 
 
 TRACK_CHANGE_TAG = "[Непринятая правка Word]"
+META_TAG_RE = re.compile(r"\s*\[(?:Непринятая правка|Комментарий) Word[^\]]*\]", re.IGNORECASE)
+
+
+def _clean_tag_snippet(value: str, limit: int = 75) -> str:
+    cleaned = " ".join(value.split()).replace("[", "(").replace("]", ")").replace(". ", "· ")
+    return cleaned[:limit] + "…" if len(cleaned) > limit else cleaned
+
+
+def _rev_meta(node):
+    author = (node.get(_W + "author") or "").strip().replace(". ", "· ")
+    date = (node.get(_W + "date") or "")[:10].strip()
+    return (author, date) if (author or date) else None
 
 
 def _walk_paragraph_xml(node, in_del=False):
-    out = []
+    out, ins_parts, del_parts, metas = [], [], [], []
     has_track_change = False
     for child in node:
         tag = child.tag
         if tag in (_W + "del", _W + "moveFrom"):
             has_track_change = True
+            meta = _rev_meta(child)
+            if meta:
+                metas.append(meta)
+            deleted_text, _, _, child_m, _ = _walk_paragraph_xml(child, True)
+            if deleted_text.strip():
+                del_parts.append(deleted_text.strip())
+            metas.extend(child_m)
             continue
         if tag in (_W + "ins", _W + "moveTo"):
             has_track_change = True
-            text, _ = _walk_paragraph_xml(child, in_del)
+            meta = _rev_meta(child)
+            if meta:
+                metas.append(meta)
+            text, c_ins, c_del, c_m, _ = _walk_paragraph_xml(child, in_del)
             out.append(text)
+            if text.strip():
+                ins_parts.append(text.strip())
+            ins_parts.extend(c_ins)
+            del_parts.extend(c_del)
+            metas.extend(c_m)
         elif tag == _W + "t" and not in_del:
+            out.append(child.text or "")
+        elif tag == _W + "delText" and in_del:
             out.append(child.text or "")
         elif tag == _W + "tab" and not in_del:
             out.append("\t")
         elif tag in (_W + "br", _W + "cr") and not in_del:
             out.append("\n")
         elif tag not in (_W + "pPr", _W + "rPr"):
-            text, child_tc = _walk_paragraph_xml(child, in_del)
+            text, c_ins, c_del, c_m, child_tc = _walk_paragraph_xml(child, in_del)
             out.append(text)
+            ins_parts.extend(c_ins)
+            del_parts.extend(c_del)
+            metas.extend(c_m)
             has_track_change = has_track_change or child_tc
-    return "".join(out), has_track_change
+    return "".join(out), ins_parts, del_parts, metas, has_track_change
 
 
-def _paragraph_text(paragraph) -> str:
-    text, has_tc = _walk_paragraph_xml(paragraph._p)
-    if has_tc and text.strip():
-        return f"{text} {TRACK_CHANGE_TAG}"
+def _comment_map(doc) -> dict:
+    mapping = {}
+    try:
+        for c in doc.comments:
+            cid = str(c.comment_id)
+            author = (c.author or "Автор").strip().replace(". ", "· ")
+            body = _clean_tag_snippet(c.text or "")
+            mapping[cid] = (author, body)
+    except Exception:
+        pass
+    return mapping
+
+
+def _paragraph_text(paragraph, comments=None, seen_comments=None) -> str:
+    text, ins_parts, del_parts, metas, has_tc = _walk_paragraph_xml(paragraph._p)
+    tags = []
+    if has_tc and (text.strip() or del_parts):
+        details = []
+        if del_parts:
+            details.append(f"-«{_clean_tag_snippet(' '.join(del_parts))}»")
+        if ins_parts:
+            details.append(f"+«{_clean_tag_snippet(' '.join(ins_parts))}»")
+        who = sorted({", ".join(x for x in m if x) for m in metas if any(m)})
+        if who:
+            details.append(f"({'; '.join(who)})")
+        suffix = ": " + " ".join(details) if details else ""
+        tags.append(f"[Непринятая правка Word{suffix}]")
+    if comments:
+        if seen_comments is None:
+            seen_comments = set()
+        for el in paragraph._p.iter():
+            if el.tag in (_W + "commentRangeStart", _W + "commentReference"):
+                cid = el.get(_W + "id")
+                if cid in comments and cid not in seen_comments:
+                    seen_comments.add(cid)
+                    author, body = comments[cid]
+                    tags.append(f"[Комментарий Word: {author} — «{body}»]")
+    if tags:
+        base = text.rstrip() or "—"
+        return f"{base} {' '.join(tags)}"
     return text
 
 
-def _extract_table(table):
+def _extract_table(table, comments=None, seen_comments=None):
     rows = []
     for row in table.rows:
         seen = set()
@@ -73,11 +141,11 @@ def _extract_table(table):
         for cell in row.cells:
             if cell._tc not in seen:
                 seen.add(cell._tc)
-                parts = [_paragraph_text(p).strip() for p in cell.paragraphs]
+                parts = [_paragraph_text(p, comments, seen_comments).strip() for p in cell.paragraphs]
                 cell_text = " ".join(t for t in parts if t)
                 cells.append(" ".join(cell_text.split()))
                 for subtable in cell.tables:
-                    nested.extend(_extract_table(subtable))
+                    nested.extend(_extract_table(subtable, comments, seen_comments))
         if any(cells):
             rows.append(" | ".join(cells))
         rows.extend(nested)
@@ -204,7 +272,7 @@ def _paragraph_prefix(paragraph, numbering):
     return numbering.prefix(numPr.numId.val, ilvl)
 
 
-def extract_text(filename: str, content: bytes, ocr=False, progress=None) -> str:
+def extract_text(filename: str, content: bytes, ocr=False, progress=None, cancel_check=None) -> str:
     suffix = Path(filename).suffix.lower()
     if suffix == ".txt":
         encodings = ("utf-16",) if content.startswith((b"\xff\xfe", b"\xfe\xff")) else ("utf-8-sig", "cp1251", "koi8-r")
@@ -218,11 +286,13 @@ def extract_text(filename: str, content: bytes, ocr=False, progress=None) -> str
         doc = Document(BytesIO(content))
         chunks = []
         numbering = _Numbering(doc)
+        comments = _comment_map(doc)
+        seen_comments = set()
         for item in doc.iter_inner_content():
             if isinstance(item, Table):
-                chunks.extend(_extract_table(item))
+                chunks.extend(_extract_table(item, comments, seen_comments))
             else:
-                text = _paragraph_text(item)
+                text = _paragraph_text(item, comments, seen_comments)
                 if text.strip():
                     prefix = _paragraph_prefix(item, numbering)
                     if prefix and not text.lstrip()[0].isdigit():
@@ -234,10 +304,14 @@ def extract_text(filename: str, content: bytes, ocr=False, progress=None) -> str
         reader = PdfReader(BytesIO(content))
         total = len(reader.pages)
         for index, page in enumerate(reader.pages):
+            if cancel_check and cancel_check():
+                raise InterruptedError("Чтение файла отменено.")
             if progress:
                 progress(index + 1, total)
             text = page.extract_text() or ""
             if not text.strip() and ocr:
+                if cancel_check and cancel_check():
+                    raise InterruptedError("Чтение файла отменено.")
                 text = read_scan(content, index)
             pages.append(text if text.strip() else f"[Страница {index+1} без текста]")
         return "\n".join(pages)
