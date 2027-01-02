@@ -28,7 +28,48 @@ def read_scan(content, index):
         return pytesseract.image_to_string(image, lang="rus", timeout=60)
 
 
-def extract_text(filename: str, content: bytes, ocr=False) -> str:
+def _extract_table(table):
+    rows = []
+    for row in table.rows:
+        seen = set()
+        cells = []
+        nested = []
+        for cell in row.cells:
+            if cell._tc not in seen:
+                seen.add(cell._tc)
+                cell_text = " ".join(p.text.strip() for p in cell.paragraphs if p.text.strip())
+                cells.append(" ".join(cell_text.split()))
+                for subtable in cell.tables:
+                    nested.extend(_extract_table(subtable))
+        if any(cells):
+            rows.append(" | ".join(cells))
+        rows.extend(nested)
+    return rows
+
+
+def _paragraph_prefix(paragraph, counters):
+    pPr = paragraph._p.pPr
+    numPr = pPr.numPr if pPr is not None else None
+    if numPr is None and paragraph.style is not None:
+        style_pPr = paragraph.style._element.pPr
+        numPr = style_pPr.numPr if style_pPr is not None else None
+    if numPr is None:
+        return ""
+    numId_el = numPr.numId
+    ilvl_el = numPr.ilvl
+    if numId_el is None:
+        return ""
+    num_id = numId_el.val
+    ilvl = ilvl_el.val if ilvl_el is not None else 0
+    state = counters.setdefault(num_id, [])
+    while len(state) <= ilvl:
+        state.append(0)
+    state[ilvl] += 1
+    del state[ilvl + 1:]
+    return ".".join(str(n) for n in state) + ". "
+
+
+def extract_text(filename: str, content: bytes, ocr=False, progress=None) -> str:
     suffix = Path(filename).suffix.lower()
     if suffix == ".txt":
         encodings = ("utf-16",) if content.startswith((b"\xff\xfe", b"\xfe\xff")) else ("utf-8-sig", "cp1251", "koi8-r")
@@ -39,23 +80,27 @@ def extract_text(filename: str, content: bytes, ocr=False) -> str:
                 continue
         raise ValueError("Не удалось определить кодировку TXT.")
     if suffix == ".docx":
+        doc = Document(BytesIO(content))
         chunks = []
-        for item in Document(BytesIO(content)).iter_inner_content():
+        counters = {}
+        for item in doc.iter_inner_content():
             if isinstance(item, Table):
-                for row in item.rows:
-                    seen = set()
-                    cells = []
-                    for cell in row.cells:
-                        if cell._tc not in seen:
-                            seen.add(cell._tc)
-                            cells.append(" ".join(cell.text.split()))
-                    chunks.append(" | ".join(cells))
+                chunks.extend(_extract_table(item))
             else:
-                chunks.append(item.text)
+                text = item.text
+                if text.strip():
+                    prefix = _paragraph_prefix(item, counters)
+                    if prefix and not text.lstrip()[0].isdigit():
+                        text = prefix + text.lstrip()
+                chunks.append(text)
         return "\n".join(chunks)
     if suffix == ".pdf":
         pages = []
-        for index, page in enumerate(PdfReader(BytesIO(content)).pages):
+        reader = PdfReader(BytesIO(content))
+        total = len(reader.pages)
+        for index, page in enumerate(reader.pages):
+            if progress:
+                progress(index + 1, total)
             text = page.extract_text() or ""
             if not text.strip() and ocr:
                 text = read_scan(content, index)

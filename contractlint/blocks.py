@@ -152,6 +152,25 @@ def align(a, b):
         if i not in pairs and j not in used:
             pairs[i] = j
             used.add(j)
+
+    # Second pass: match blocks across renumbered annexes (e.g. Annex 1 -> Annex 2).
+    cross_candidates = []
+    for i, x in enumerate(a):
+        if i in pairs or not x.annex:
+            continue
+        for j, y in enumerate(b):
+            if j in used or not y.annex or y.kind != x.kind or y.annex == x.annex:
+                continue
+            if x.kind == "table":
+                score = 1.0 if x.key == y.key else 0.0
+            else:
+                score = SequenceMatcher(None, x.key.lower(), y.key.lower()).ratio()
+            if score >= 0.78:
+                cross_candidates.append((score, -abs(i - j), i, j))
+    for _, _, i, j in sorted(cross_candidates, reverse=True):
+        if i not in pairs and j not in used:
+            pairs[i] = j
+            used.add(j)
     return pairs
 
 
@@ -183,9 +202,12 @@ def compare_blocks(before, after):
         j = pairs[i]
         y = b[j]
         moved = i in moved_indices
-        if x.body != y.body or x.number != y.number or moved:
-            changes.append(Change(x.text, y.text, moved, x.number != y.number,
-                                  payment_days(x, y), x.annex))
+        annex_changed = x.annex != y.annex
+        renumbered = (x.number != y.number) or annex_changed
+        annex_label = f"{x.annex}→{y.annex}" if annex_changed else x.annex
+        if x.body != y.body or renumbered or moved:
+            changes.append(Change(x.text, y.text, moved, renumbered,
+                                  payment_days(x, y), annex_label))
     used = set(pairs.values())
     changes.extend(Change("", y.text, annex=y.annex) for j, y in enumerate(b) if j not in used)
     return changes

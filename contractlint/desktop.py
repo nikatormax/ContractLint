@@ -9,16 +9,18 @@ from PySide6.QtCore import Qt, QThread, Signal, QStandardPaths, QSize
 from PySide6.QtGui import QColor, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout,
-    QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
     QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from .analyzer import PROFILES, SIDES, analyze_contract
-from .compare import compare_blocks, highlight, protocol
+from .analyzer import PROFILES, SIDES, analyze_contract, detect_type
+from .anonymize import anonymize
+from .compare import compare_blocks, highlight, protocol, protocol_pdf, protocol_xlsx, summarize_terms
 from .en import summary
 from .extract import extract_text
 from .history import History
 from .report import report
+from .word_comments import annotate_docx
 
 LEVELS = ["Высокий", "Средний", "Низкий"]
 COLORS = ["#bc4145", "#a56311", "#2865ab"]
@@ -28,7 +30,8 @@ EMPTY = re.compile(r"\[Страница \d+ без текста\]")
 
 
 class Reader(QThread):
-    loaded = Signal(str, str)
+    loaded = Signal(str, str, bytes)
+    progress = Signal(int, int)
     failed = Signal(str)
 
     def __init__(self, path, ocr, parent):
@@ -37,10 +40,11 @@ class Reader(QThread):
 
     def run(self):
         try:
-            body = extract_text(self.path.name, self.path.read_bytes(), self.ocr)
+            raw = self.path.read_bytes()
+            body = extract_text(self.path.name, raw, self.ocr, progress=self.progress.emit)
             if not EMPTY.sub("", body).strip():
                 raise ValueError("Нет текста / No text. PDF: OCR?")
-            self.loaded.emit(self.path.name, body)
+            self.loaded.emit(self.path.name, body, raw)
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -72,11 +76,12 @@ class Window(QMainWindow):
         super().__init__()
         base = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
         self.history = history or History(base / "reviews.sqlite3")
-        self.setWindowTitle("ContractLint   /   0.6.0-beta.2")
+        self.setWindowTitle("ContractLint   /   0.6.0")
         self.resize(1260, 790)
         self.setAcceptDrops(True)
         self.english = False
         self.name = self.body = ""
+        self.raw_bytes = b""
         self.rows = []
         self.translations = []
         self.reader = None
@@ -92,7 +97,7 @@ class Window(QMainWindow):
         rail.setFixedWidth(244)
         root.addWidget(rail)
         nav.addWidget(plain("ContractLint", "brand"))
-        nav.addWidget(plain("DESKTOP    /    0.6.0-beta.2", "version"))
+        nav.addWidget(plain("DESKTOP    /    0.6.0", "version"))
         nav.addSpacing(15)
         self.button(nav, "+   Открыть договор", "+   Open contract", lambda: self.pick(False), "primary")
         self.button(nav, "Открыть пример", "Try sample", lambda: self.load(EXAMPLE))
@@ -126,6 +131,7 @@ class Window(QMainWindow):
         self.title.setMaximumWidth(460)
         top.addWidget(self.title, 1)
         self.diff = self.button(top, "Сравнить", "Compare", lambda: self.pick(True))
+        self.mask = self.button(top, "Обезличить", "Anonymize", self.show_anonymized)
         self.export = self.button(top, "Экспорт", "Export", self.download, "primary")
         self.button(top, "Закрыть файл", "Close file", self.clear)
         tools = QHBoxLayout()
@@ -138,6 +144,9 @@ class Window(QMainWindow):
         tools.addWidget(self.side, 1)
         self.filter = QComboBox()
         tools.addWidget(self.filter, 1)
+        self.search = QLineEdit()
+        self.search.textChanged.connect(self.refresh)
+        tools.addWidget(self.search, 1)
         totals = QHBoxLayout()
         main.addLayout(totals)
         self.metrics = []
@@ -181,6 +190,7 @@ class Window(QMainWindow):
         self.filter.currentIndexChanged.connect(self.refresh)
         self.language.currentIndexChanged.connect(self.translate)
         QShortcut(QKeySequence.Open, self, activated=lambda: self.pick(False))
+        QShortcut(QKeySequence.Find, self, activated=self.search.setFocus)
         QShortcut(QKeySequence("F4"), self, activated=lambda: self.step(1))
         QShortcut(QKeySequence("Shift+F4"), self, activated=lambda: self.step(-1))
         self.theme()
@@ -220,6 +230,7 @@ class Window(QMainWindow):
             combo.blockSignals(False)
         self.source.setPlaceholderText(self.t("Перетащите сюда PDF, DOCX или TXT\nили откройте пример слева.",
                                               "Drop a PDF, DOCX or TXT here\nor try the sample on the left."))
+        self.search.setPlaceholderText(self.t("Поиск по замечаниям…", "Search findings…"))
         self.refresh()
 
     def theme(self):
@@ -252,6 +263,7 @@ class Window(QMainWindow):
 
     def clear(self):
         self.current_history_id = None
+        self.raw_bytes = b""
         self.show_review("", "", "Авто", SIDES[0], [])
         self.saved.clearSelection()
         self.saved.setCurrentRow(-1)
@@ -281,6 +293,7 @@ class Window(QMainWindow):
             self.title.setText(self.t("Проверка договора", "Contract review"))
         self.store.setEnabled(bool(self.body))
         self.diff.setEnabled(bool(self.body))
+        self.mask.setEnabled(bool(self.body))
         self.export.setEnabled(bool(self.rows))
         counts = Counter(r["severity"] for r in self.rows)
         for i, label in enumerate(self.metrics):
@@ -291,7 +304,12 @@ class Window(QMainWindow):
         self.details.clear()
         self.source.setExtraSelections([])
         level = self.filter.currentIndex()
-        self.visible_rows = [r for r in self.rows if not level or r["severity"] == LEVELS[level-1]]
+        query = self.search.text().strip().lower()
+        self.visible_rows = [
+            r for r in self.rows
+            if (not level or r["severity"] == LEVELS[level-1])
+            and (not query or query in (r["Раздел"] + " " + r["Замечание"] + " " + r["Фрагмент"]).lower())
+        ]
         self.visible_rows.sort(key=lambda r: LEVELS.index(r["severity"]) if r["severity"] in LEVELS else len(LEVELS))
         for row in self.visible_rows:
             i = LEVELS.index(row["severity"]) if row["severity"] in LEVELS else 1
@@ -305,8 +323,9 @@ class Window(QMainWindow):
             self.listing.setCurrentRow(0)
         elif self.body:
             self.details.setPlainText(self.t("Нет замечаний по выбранному фильтру.", "No findings under this filter."))
+        detected = f"   ·   {detect_type(self.body)}" if self.body and self.profile.currentIndex() == 0 else ""
         self.note.setText(self.t("F4 / Shift+F4  ·  Следующее / предыдущее замечание. Проверка требует ручной сверки.",
-                                 "F4 / Shift+F4  ·  Next / previous finding. Verify results manually."))
+                                 "F4 / Shift+F4  ·  Next / previous finding. Verify results manually.") + detected)
         if EMPTY.search(self.body):
             self.note.setText(self.t("Есть страницы без текста. Включите OCR и откройте файл снова.",
                                      "Some pages are missing text. Enable OCR and reopen the file."))
@@ -361,7 +380,8 @@ class Window(QMainWindow):
         self.note.setText(self.t("Читаю файл…", "Reading file…"))
         self.reader = Reader(path, self.ocr.isChecked(), self)
         self.reader.failed.connect(self.error)
-        self.reader.loaded.connect(self.comparison if revision else self.opened)
+        self.reader.progress.connect(lambda cur, tot: self.note.setText(self.t(f"Страница {cur} из {tot}…", f"Page {cur} of {tot}…")))
+        self.reader.loaded.connect(self.comparison_loaded if revision else self.opened)
         self.reader.finished.connect(self.ready)
 
         self.reader.start()
@@ -379,8 +399,9 @@ class Window(QMainWindow):
         else:
             event.accept()
 
-    def opened(self, name, body):
+    def opened(self, name, body, raw=b""):
         self.current_history_id = None
+        self.raw_bytes = raw
         profile = PROFILES_RU[self.profile.currentIndex()]
         side = SIDES[self.side.currentIndex()]
         self.show_review(name, body, profile, side, analyze_contract(body, profile, side))
@@ -464,10 +485,35 @@ class Window(QMainWindow):
 
     def download(self):
         from PySide6.QtWidgets import QInputDialog
+        options = ["DOCX", "PDF", "CSV"]
+        if self.raw_bytes and self.name.lower().endswith(".docx"):
+            options.append("DOCX (комментарии)")
         fmt, ok = QInputDialog.getItem(self, "ContractLint", self.t("Все замечания", "All findings"),
-                                        ["DOCX", "PDF", "CSV"], 0, False)
+                                        options, 0, False)
         if ok:
-            self.write_file("ContractLint." + fmt.lower(), lambda: report(self.rows, self.name, fmt.lower()))
+            if fmt == "DOCX (комментарии)":
+                self.write_file("ContractLint-comments.docx", lambda: annotate_docx(self.raw_bytes, self.rows))
+            else:
+                self.write_file("ContractLint." + fmt.lower(), lambda: report(self.rows, self.name, fmt.lower()))
+
+    def show_anonymized(self):
+        if not self.body:
+            return
+        masked, mapping = anonymize(self.body)
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.t("Обезличенный текст", "Anonymized text") + f"  ·  {len(mapping)}")
+        dialog.resize(780, 520)
+        layout = QVBoxLayout(dialog)
+        box = viewer()
+        box.setPlainText(masked)
+        layout.addWidget(box)
+        btn = QPushButton(self.t("Сохранить TXT", "Save TXT"))
+        btn.clicked.connect(lambda: self.write_file("anonymized.txt", lambda: masked.encode("utf-8")))
+        layout.addWidget(btn)
+        dialog.exec()
+
+    def comparison_loaded(self, name, body, _raw=b""):
+        self.comparison(name, body)
 
     def comparison(self, name, body):
         if EMPTY.search(self.body + body):
@@ -482,6 +528,10 @@ class Window(QMainWindow):
         dialog.resize(970, 630)
         layout = QVBoxLayout(dialog)
         layout.addWidget(plain(f"{self.name}    →    {name}   ·   {len(changes)}"))
+        term_rows = summarize_terms(changes, SIDES[self.side.currentIndex()], self.english)
+        if term_rows:
+            summary_lines = [f"{c}: {o} → {n} ({impact})" for c, o, n, impact in term_rows]
+            layout.addWidget(plain("   |   ".join(summary_lines[:4]), "muted"))
         output = viewer()
         markup = []
         for item in changes:
@@ -495,9 +545,17 @@ class Window(QMainWindow):
         html = "".join(markup).replace("<mark>", '<b style="background-color:#ffdb7d">').replace("</mark>", "</b>")
         output.setHtml('<table width="100%" cellpadding="10" style="color:#192d37">' + html + "</table>")
         layout.addWidget(output)
+        export_row = QHBoxLayout()
         button = QPushButton(self.t("Протокол разногласий · DOCX", "Draft comparison · DOCX"))
         button.clicked.connect(lambda: self.write_file("ContractLint-diff.docx", lambda: protocol(changes, self.name, name)))
-        layout.addWidget(button)
+        export_row.addWidget(button)
+        pdf_btn = QPushButton("PDF")
+        pdf_btn.clicked.connect(lambda: self.write_file("ContractLint-diff.pdf", lambda: protocol_pdf(changes, self.name, name)))
+        export_row.addWidget(pdf_btn)
+        xlsx_btn = QPushButton("XLSX")
+        xlsx_btn.clicked.connect(lambda: self.write_file("ContractLint-diff.xlsx", lambda: protocol_xlsx(changes, self.name, name)))
+        export_row.addWidget(xlsx_btn)
+        layout.addLayout(export_row)
         dialog.exec()
 
 

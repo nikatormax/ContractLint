@@ -21,6 +21,19 @@ def valid_id(label, value):
     return len(value) == (9 if label == "бик" else 20)
 
 
+_BIK_WEIGHTS = (7, 1, 3) * 7 + (7, 1)
+
+
+def valid_bank_account(label, account, bik):
+    """Validate 20-digit Russian bank account against 9-digit BIK (CBR algorithm)."""
+    if not (valid_id("бик", bik) and len(account) == 20 and account.isdigit()):
+        return True
+    is_corr = label.startswith("к") or "корреспондент" in label
+    prefix = ("0" + bik[4:6]) if is_corr else bik[-3:]
+    digits = [int(ch) for ch in (prefix + account)]
+    return sum(d * w for d, w in zip(digits, _BIK_WEIGHTS)) % 10 == 0
+
+
 IDENTIFIER = re.compile(
     r"\b(инн|огрнип|огрн|бик|[рк]\s*/\s*с|(?:расч[её]тный|корреспондентский) сч[её]т)"
     r"\b\s*[:№-]?\s*№?\s*(\d+(?: \d+)*)(?!\d)")
@@ -69,12 +82,15 @@ def check_rows(rows, add):
                 or (re.search(r"_{3,}", text) and not re.search(r"\b(?:подпись|м\.?\s*п\.?|должность|расшифровка)\b", text))):
             add("placeholder", "Незаполненное поле", "Средний", "Найден шаблонный фрагмент.",
                 "Заполните поле или проверьте, что место оставлено для подписи.", row)
+        found_ids = []
         for match in IDENTIFIER.finditer(text):
             label, raw_value = match.groups()
             value = raw_value.replace(" ", "")
             if not valid_id(label, value):
                 add("identifier", "Реквизиты", "Высокий", f"Проверьте {label.upper()} {raw_value}.",
                     "Сверьте длину номера и исходные данные. Для ИНН и ОГРН проверяется контрольная цифра.", row)
+            else:
+                found_ids.append((label, value, raw_value))
             party = re.search(r"\b(заказчик|исполнитель|подрядчик|арендатор|арендодатель|поставщик|покупатель)\s*[:,—-]?\s*$", text[:match.start()])
             if party and label in ("инн", "огрн", "огрнип"):
                 previous = parties.setdefault((party[1], label), value)
@@ -82,6 +98,14 @@ def check_rows(rows, add):
                     add("party_conflict", "Разные реквизиты", "Высокий",
                         f"{party[1].capitalize()} указан с разными {label.upper()} — {previous} и {value}.",
                         "Сверьте данные стороны во всех разделах.", row)
+        biks = [val for lbl, val, _ in found_ids if lbl == "бик"]
+        if len(biks) == 1:
+            bik = biks[0]
+            for lbl, val, raw_val in found_ids:
+                if lbl != "бик" and len(val) == 20 and not valid_bank_account(lbl, val, bik):
+                    add("identifier", "Реквизиты", "Высокий",
+                        f"Контрольный ключ счёта {raw_val} не соответствует БИК {bik}.",
+                        "Сверьте расчётный/корреспондентский счёт и БИК банка.", row)
         last = None
         for m in DATE.finditer(text):
             try:

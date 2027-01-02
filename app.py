@@ -6,11 +6,13 @@ from html import escape
 import streamlit as st
 
 from contractlint.analyzer import PROFILES, SIDES, analyze_contract, detect_type
+from contractlint.anonymize import anonymize, deanonymize
 from contractlint.extract import extract_text
 from contractlint.local import suggest
 from contractlint.report import report
 from contractlint.en import summary
-from contractlint.compare import compare_blocks, highlight, protocol
+from contractlint.compare import compare_blocks, highlight, protocol, protocol_pdf, protocol_xlsx, summarize_terms
+from contractlint.word_comments import annotate_docx
 
 st.set_page_config(page_title="ContractLint", page_icon="📄", layout="wide")
 st.markdown("""<style>
@@ -42,7 +44,7 @@ with st.sidebar:
     def label_for(value):
         return tr(value, labels[value])
 
-    st.caption(tr("0.6.0-beta.2  /  Локальная проверка", "0.6.0-beta.2  /  Local review"))
+    st.caption(tr("0.6.0  /  Локальная проверка", "0.6.0  /  Local review"))
     st.divider()
     profile = st.selectbox(tr("Тип договора", "Contract type"), ["Авто", "Общий", *PROFILES], key="profile", format_func=label_for)
     side = st.radio(tr("Чьи интересы учитывать", "Review perspective"), SIDES, key="side", format_func=label_for)
@@ -51,6 +53,7 @@ with st.sidebar:
     use_ai = st.toggle(tr("Локальная модель Ollama", "Use local Ollama"))
     if use_ai:
         model = st.text_input(tr("Имя локальной модели", "Local model name"))
+        mask_ai = st.checkbox(tr("Обезличивать перед отправкой", "Anonymize before sending"), value=True)
         st.caption(tr("По кнопке выбранное замечание с цитатой отправится на 127.0.0.1:11434. Используйте локальную модель.", "Requesting a draft sends the finding and quote to 127.0.0.1:11434. Use an offline model."))
     st.divider()
     st.caption(tr("Проверка по текстовым правилам. Результаты требуют ручной проверки и не являются юридическим заключением.", "Rule-based review of Russian contracts. Verify findings manually. This is not legal advice."))
@@ -142,7 +145,12 @@ with panel, st.container(height=590):
                     drafts = st.session_state.setdefault("drafts", {})
                     if st.button(tr("Предложить редакцию в Ollama", "Draft with Ollama"), key=f"draft_{draft_id}", disabled=not model.strip()):
                         try:
-                            drafts[draft_id] = suggest(model.strip(), row)
+                            payload_row = dict(row)
+                            mapping = {}
+                            if mask_ai and payload_row.get("Фрагмент"):
+                                payload_row["Фрагмент"], mapping = anonymize(payload_row["Фрагмент"])
+                            reply = suggest(model.strip(), payload_row)
+                            drafts[draft_id] = deanonymize(reply, mapping) if mapping else reply
                         except Exception as exc:
                             st.error(tr("Проверьте запуск Ollama и имя модели.", "Check Ollama and the model name.") + " " + str(exc))
                     if draft_id in drafts:
@@ -161,6 +169,9 @@ with export:
                                f"ContractLint.{fmt}", type="primary")
         except Exception as exc:
             st.error(tr("Ошибка экспорта.", "Export failed.") + " " + str(exc))
+        if uploaded and name.lower().endswith(".docx"):
+            st.download_button(tr("Скачать DOCX с комментариями", "Download DOCX with comments"),
+                               annotate_docx(data, rows), "ContractLint-comments.docx")
     else:
         st.caption(tr("Нет замечаний для экспорта.", "No findings to export."))
 
@@ -196,8 +207,19 @@ def compare_versions():
     edited = len(changes) - added - removed
     st.write(tr(f"Изменено {edited}  ·  Добавлено {added}  ·  Удалено {removed}",
                 f"Edited {edited}  ·  Added {added}  ·  Removed {removed}"))
-    st.download_button(tr("Скачать проект протокола разногласий · DOCX", "Download draft comparison · DOCX (Russian)"),
-                       protocol(changes, name, filename), "ContractLint-diff.docx", type="primary")
+    term_rows = summarize_terms(changes, side, english)
+    if term_rows:
+        st.dataframe(term_rows, column_config={
+            0: tr("Условие", "Term"), 1: tr("Было", "Before"),
+            2: tr("Стало", "After"), 3: tr("Влияние", "Impact"),
+        }, hide_index=True)
+    col_d, col_p, col_x = st.columns(3)
+    col_d.download_button(tr("Протокол · DOCX", "Comparison · DOCX"),
+                          protocol(changes, name, filename), "ContractLint-diff.docx", type="primary")
+    col_p.download_button(tr("Протокол · PDF", "Comparison · PDF"),
+                          protocol_pdf(changes, name, filename), "ContractLint-diff.pdf")
+    col_x.download_button(tr("Протокол · XLSX", "Comparison · XLSX"),
+                          protocol_xlsx(changes, name, filename), "ContractLint-diff.xlsx")
     left, right = st.columns(2)
     left.text(name)
     right.text(filename)

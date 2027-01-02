@@ -3,6 +3,7 @@ import re
 from typing import Dict, List
 
 from contractlint.checks import check_rows
+from contractlint.profiles import check_custom_profile
 
 # These rules are heuristic. They identify text that deserves a human review;
 # they do not determine legal validity or replace jurisdiction-specific advice.
@@ -158,7 +159,7 @@ def clauses(text):
             yield point, part, " ".join(part.lower().split())
 
 
-def analyze_contract(text, profile="Общий", side="Обе стороны"):
+def analyze_contract(text, profile="Общий", side="Обе стороны", custom_profile=None):
     rows = list(clauses(text))
     findings = []
 
@@ -185,7 +186,10 @@ def analyze_contract(text, profile="Общий", side="Обе стороны"):
     for row in payments:
         match = re.search(r"в течение (\d+) (рабочих |календарных |банковских )?дн\w* (после [^.;(]+|с момента [^.;(]+)", row[2])
         if match:
-            key = (match[2], match[3].strip().rstrip(".;"))
+            stage = "advance" if re.search(r"\b(?:аванс|предоплат)\w*", row[2]) else (
+                "final" if re.search(r"\b(?:окончательн|оставш\w* част)\w*", row[2]) else "general"
+            )
+            key = (stage, match[2], match[3].strip().rstrip(".;"))
             days, first = terms.setdefault(key, (match[1], row))
             if days != match[1]:
                 add("payment_conflict", "Разные сроки оплаты", "Высокий",
@@ -231,4 +235,6 @@ def analyze_contract(text, profile="Общий", side="Обе стороны"):
             add("profile", profile, "Средний", f"Не удалось определить {topic}.",
                 f"Проверьте {topic} в договоре и приложениях.")
     check_rows(rows, add)
+    if custom_profile:
+        check_custom_profile(text, rows, custom_profile, add)
     return findings

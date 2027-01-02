@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+Полноценный релиз этапа 1 и расширенных проверок: улучшенное сравнение редакций, экспорт в PDF/XLSX и комментарии Word, локальное обезличивание, корпоративные профили и шифрование истории.
+
+- Align renumbered clauses, table rows, and renumbered annexes; summarize price, VAT, advance, payment term, penalty, warranty, and jurisdiction changes by perspective.
+- Export comparison protocols to DOCX, PDF, and XLSX, and attach findings as native Word comments in a copy of the original DOCX.
+- Add DOCX auto-numbering and nested table extraction, CBR BIK/account check-digit validation, advance vs. final payment context, customizable JSON company profiles, local entity anonymization, and optional passphrase encryption for local history.
+- Add findings search (`Ctrl+F`) and OCR page progress in the desktop client, plus report caching and optional Ollama anonymization in the web app.
+
 ## 0.6.0-beta.2
 
 - Fix crashes on empty CSV exports, uninitialized SQLite history files, unknown rule/profile keys, and active asyncio loops in Windows OCR.
