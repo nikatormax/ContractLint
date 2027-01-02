@@ -45,7 +45,7 @@ with st.sidebar:
     def label_for(value):
         return tr(value, labels[value])
 
-    st.caption(tr("0.6.1  /  Локальная проверка", "0.6.1  /  Local review"))
+    st.caption(tr("0.6.2  /  Локальная проверка", "0.6.2  /  Local review"))
     st.divider()
     profile = st.selectbox(tr("Тип договора", "Contract type"), ["Авто", "Общий", *PROFILES], key="profile", format_func=label_for)
     side = st.radio(tr("Чьи интересы учитывать", "Review perspective"), SIDES, key="side", format_func=label_for)

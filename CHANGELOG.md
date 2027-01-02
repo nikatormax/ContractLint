@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.2
+
+Улучшения по результатам проверки реальных многостраничных договоров поставки: поддержка правок рецензирования Word (Track Changes), точное распознавание `ИНН/КПП` и ФИО в косвенных падежах, устранение ложных срабатываний на потолках неустойки и блоках подписей.
+
+- Extract inserted text (`<w:ins>`) and skip deleted text (`<w:del>`) in DOCX Track Changes instead of dropping edited runs, and flag unaccepted Word edits as high-risk findings (`track_changes`).
+- Validate and anonymize slash-formatted `ИНН/КПП` pairs, oblique-case full names, and signer initials (`А.А. Петров`).
+- Exclude legal entity forms («Общество с ограниченной ответственностью») from matching the Liability section, anchor missing liability cap warnings to the Liability heading, and suppress false-positive `penalty_amount`, `custom_penalty` cap (`не более X%`), and filled signature `placeholder` warnings.
+
 ## 0.6.1
 
 Исправления точности списков Word, криптографии истории, корпоративных профилей в обоих интерфейсах и производительности веб-версии.

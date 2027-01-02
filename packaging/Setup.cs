@@ -21,9 +21,9 @@ class Setup {
         Console.OutputEncoding = Encoding.UTF8;
         bool test = args.Length == 1 && args[0] == "--test";
         string dir = test ? Path.Combine(Environment.CurrentDirectory, "test-" + Guid.NewGuid().ToString("N").Substring(0,6))
-                          : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ContractLint-0.6.1");
+                          : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ContractLint-0.6.2");
         try {
-            Console.WriteLine("ContractLint 0.6.1 | " + dir);
+            Console.WriteLine("ContractLint 0.6.2 | " + dir);
             if (Directory.Exists(dir)) throw new Exception("Folder already exists. Move the existing folder before installing.");
             if (!test) {
                 Console.WriteLine("Install ContractLint and download Python and packages? [y/N]");
@@ -36,7 +36,7 @@ class Setup {
             Run(dir, "venv --python 3.12 --managed-python .venv");
             Run(dir, @"pip install --python .venv\Scripts\python.exe -r requirements.txt");
             if (!test) {
-                var link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "ContractLint 0.6.1.lnk");
+                var link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "ContractLint 0.6.2.lnk");
                 if (!File.Exists(link)) {
                     dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
                     dynamic shortcut = shell.CreateShortcut(link);

@@ -40,7 +40,7 @@ RULES = [
         "id": "liability",
         "title": "Ответственность сторон",
         "severity": "Средний",
-        "patterns": [r"\bнеустойк", r"\bпен[яи]\b", r"\bштраф", r"\bответственность сторон\b", r"\bответственност(?:ь|и|ью)\b"],
+        "patterns": [r"\bнеустойк", r"\bпен[яи]\b", r"\bштраф", r"\bответственность сторон\b", r"(?<!ограниченной )(?<!дополнительной )\bответственност(?:ь|и|ью)\b"],
         "advice": "Проверьте основания ответственности, размер санкций, предел ответственности и исключения.",
     },
     {
@@ -103,6 +103,15 @@ PENALTY_PATTERNS = [
     r"\b\d+(?:[.,]\d+)?\s*процент",
 ]
 
+PENALTY_EXEMPT_PATTERNS = [
+    r"\b(?:ст\.?\s*395|ключев\w+\s+ставк\w+|ставк\w+\s+рефинансирован|1/\d+\s+ставк)",
+    r"\b(?:сверх\s+неустойк|сверх\s+возмещения\s+убытков)",
+    r"\bне\s+освобождает\b[^.!?]{0,160}\b(?:штраф|неустойк|пен)",
+    r"\bуплата\s+(?:штрафа|неустойки|пени)\s+(?:не\s+освобождает|осуществляется)",
+    r"\bзач[её]т\b[^.!?]{0,160}\b(?:неусто[её]к|штраф|пен)",
+    r"\b(?:в\s+размере\s+сумм\b|сумм\w*\s+наложенн\w*\s+штраф\w*|налогов\w+\s+орган\w*|коап\s+рф)\b",
+]
+
 def _matches(patterns: List[str], text: str) -> bool:
     return any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns)
 
@@ -140,6 +149,7 @@ ABBREVIATIONS = re.compile(
     r"(?:^|\s)(?:г|руб|коп|ст|ч|п|пп|др|пр|ул|д|кв|оф|стр|корп|лит|рис|табл|см|им|тыс|млн|млрд|т\.\s*[дп])\.$",
     re.IGNORECASE,
 )
+INITIAL_END = re.compile(r"(?:^|[\s/.])[А-ЯЁ]\.$")
 
 
 def clauses(text):
@@ -148,7 +158,7 @@ def clauses(text):
         raw_parts = [p.strip() for p in re.split(r"(?<=[!?;])\s+|(?<!\b[пП]\.)(?<=[^\d]\.)\s+(?=[А-ЯЁ0-9])", line) if p.strip()]
         parts = []
         for part in raw_parts:
-            if parts and ABBREVIATIONS.search(parts[-1]):
+            if parts and (ABBREVIATIONS.search(parts[-1]) or INITIAL_END.search(parts[-1])):
                 parts[-1] = f"{parts[-1]} {part}"
             else:
                 parts.append(part)
@@ -208,12 +218,13 @@ def analyze_contract(text, profile="Общий", side="Обе стороны", c
         add("unlimited_liability", "Ответственность", "Высокий", "Возможна неограниченная ответственность.",
             "Проверьте исключения и объём обязательств.", unlimited)
     elif liability and not any(_matches(CAP_PATTERNS, r[2]) for r in liability):
+        anchor = next((r for r in liability if "ответственность сторон" in r[2]), liability[0])
         add("liability_cap", "Предел ответственности", "Средний", "Не найден явный предел ответственности.",
-            "Согласуйте предел и исключения.", liability[0],
+            "Согласуйте предел и исключения.", anchor,
             "Совокупная ответственность [стороны] ограничивается суммой [сумма], кроме [исключения].")
     for row in liability:
         if re.search(r"\b(?:неустойк|пен[яи]\b|штраф)", row[2]) and not _matches(
-                PENALTY_PATTERNS + [r"\d\s*(?:руб|₽)"], row[2]):
+                PENALTY_PATTERNS + PENALTY_EXEMPT_PATTERNS + [r"\d\s*(?:руб|₽)"], row[2]):
             add("penalty_amount", "Неустойка", "Средний", "Не найдена ставка или сумма.",
                 "Уточните базу, размер и период начисления.", row)
 

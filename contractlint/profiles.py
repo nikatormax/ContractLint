@@ -88,11 +88,15 @@ def check_custom_profile(text: str, rows, profile: dict, add):
     if max_penalty is not None:
         daily_re = re.compile(r"\b(?:за\s+каждый\s+день|в\s+день|ежедневн\w*|пен[яи])\b")
         onetime_fine_re = re.compile(r"\b(?:единовременн\w*|разов\w*)?\s*штраф\w*\b")
+        cap_re = re.compile(r"\b(?:не\s+более|не\s+свыше|не\s+может\s+превышать|предел\w*|максимальн\w*)\b")
         for row in rows:
             if re.search(r"\b(?:неустойк|пен[яи]|штраф)", row[2]):
                 if onetime_fine_re.search(row[2]) and not daily_re.search(row[2]) and not re.search(r"\bнеустойк", row[2]):
                     continue
                 for m in re.finditer(r"(\d+(?:[.,]\d+)?)\s*%", row[2]):
+                    before = row[2][max(0, m.start() - 35):m.start()]
+                    if cap_re.search(before):
+                        continue
                     rate = float(m[1].replace(",", "."))
                     if rate > float(max_penalty):
                         add("custom_penalty", "Корпоративный профиль", "Высокий",

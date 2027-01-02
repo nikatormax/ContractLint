@@ -2,6 +2,8 @@
 from io import BytesIO
 from docx import Document
 
+from .extract import TRACK_CHANGE_TAG, _walk_paragraph_xml
+
 
 def _iter_paragraphs(doc):
     for p in doc.paragraphs:
@@ -29,12 +31,15 @@ def annotate_docx(docx_bytes: bytes, rows, author: str = "ContractLint", initial
 
         target = None
         if quote:
-            norm_quote = " ".join(quote.lower().split())
-            for p in paragraphs:
-                if p.runs and norm_quote in " ".join(p.text.lower().split()):
-                    target = p
-                    break
-        if target is not None:
+            clean_quote = quote.replace(TRACK_CHANGE_TAG, "").strip()
+            norm_quote = " ".join(clean_quote.lower().split())
+            if norm_quote:
+                for p in paragraphs:
+                    p_text, _ = _walk_paragraph_xml(p._p)
+                    if (p.runs or p._p.findall(".//{http://schemas.openxmlformats.org/wordprocessingml/2006/main}r")) and norm_quote in " ".join(p_text.lower().split()):
+                        target = p
+                        break
+        if target is not None and target.runs:
             doc.add_comment(runs=target.runs, text=comment_text, author=author, initials=initials)
         else:
             unmatched.append(comment_text)

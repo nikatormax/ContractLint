@@ -29,6 +29,41 @@ def read_scan(content, index):
         return pytesseract.image_to_string(image, lang="rus", timeout=60)
 
 
+TRACK_CHANGE_TAG = "[Непринятая правка Word]"
+
+
+def _walk_paragraph_xml(node, in_del=False):
+    out = []
+    has_track_change = False
+    for child in node:
+        tag = child.tag
+        if tag in (_W + "del", _W + "moveFrom"):
+            has_track_change = True
+            continue
+        if tag in (_W + "ins", _W + "moveTo"):
+            has_track_change = True
+            text, _ = _walk_paragraph_xml(child, in_del)
+            out.append(text)
+        elif tag == _W + "t" and not in_del:
+            out.append(child.text or "")
+        elif tag == _W + "tab" and not in_del:
+            out.append("\t")
+        elif tag in (_W + "br", _W + "cr") and not in_del:
+            out.append("\n")
+        elif tag not in (_W + "pPr", _W + "rPr"):
+            text, child_tc = _walk_paragraph_xml(child, in_del)
+            out.append(text)
+            has_track_change = has_track_change or child_tc
+    return "".join(out), has_track_change
+
+
+def _paragraph_text(paragraph) -> str:
+    text, has_tc = _walk_paragraph_xml(paragraph._p)
+    if has_tc and text.strip():
+        return f"{text} {TRACK_CHANGE_TAG}"
+    return text
+
+
 def _extract_table(table):
     rows = []
     for row in table.rows:
@@ -38,7 +73,8 @@ def _extract_table(table):
         for cell in row.cells:
             if cell._tc not in seen:
                 seen.add(cell._tc)
-                cell_text = " ".join(p.text.strip() for p in cell.paragraphs if p.text.strip())
+                parts = [_paragraph_text(p).strip() for p in cell.paragraphs]
+                cell_text = " ".join(t for t in parts if t)
                 cells.append(" ".join(cell_text.split()))
                 for subtable in cell.tables:
                     nested.extend(_extract_table(subtable))
@@ -186,7 +222,7 @@ def extract_text(filename: str, content: bytes, ocr=False, progress=None) -> str
             if isinstance(item, Table):
                 chunks.extend(_extract_table(item))
             else:
-                text = item.text
+                text = _paragraph_text(item)
                 if text.strip():
                     prefix = _paragraph_prefix(item, numbering)
                     if prefix and not text.lstrip()[0].isdigit():

@@ -77,7 +77,7 @@ class Window(QMainWindow):
         super().__init__()
         base = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
         self.history = history or History(base / "reviews.sqlite3")
-        self.setWindowTitle("ContractLint   /   0.6.1")
+        self.setWindowTitle("ContractLint   /   0.6.2")
         self.resize(1260, 790)
         self.setAcceptDrops(True)
         self.english = False
@@ -99,7 +99,7 @@ class Window(QMainWindow):
         rail.setFixedWidth(244)
         root.addWidget(rail)
         nav.addWidget(plain("ContractLint", "brand"))
-        nav.addWidget(plain("DESKTOP    /    0.6.1", "version"))
+        nav.addWidget(plain("DESKTOP    /    0.6.2", "version"))
         nav.addSpacing(15)
         self.button(nav, "+   Открыть договор", "+   Open contract", lambda: self.pick(False), "primary")
         self.button(nav, "Открыть пример", "Try sample", lambda: self.load(EXAMPLE))

@@ -7,6 +7,7 @@ SECTIONS = {
 
 FINDINGS = {
     "placeholder": ("Unfilled field", "Check blanks and template variables before signing."),
+    "track_changes": ("Unaccepted Word edits", "This passage contains unaccepted Track Changes in Word. Accept or reject edits before signing."),
     "identifier": ("Party or bank details", "Check the number length and tax or registration check digits."),
     "party_conflict": ("Inconsistent identifiers", "Compare the identifiers given for this party."),
     "invalid_date": ("Invalid calendar date", "Verify the day, month and year."),

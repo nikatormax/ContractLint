@@ -18,7 +18,7 @@ def valid_id(label, value):
     if label in ("огрн", "огрнип"):
         size = 13 if label == "огрн" else 15
         return len(value) == size and int(value[:-1]) % (size - 2) % 10 == int(value[-1])
-    return len(value) == (9 if label == "бик" else 20)
+    return len(value) == (9 if label in ("бик", "кпп") else 20)
 
 
 _BIK_WEIGHTS = (7, 1, 3) * 7 + (7, 1)
@@ -34,9 +34,10 @@ def valid_bank_account(label, account, bik):
     return sum(d * w for d, w in zip(digits, _BIK_WEIGHTS)) % 10 == 0
 
 
+INN_KPP = re.compile(r"\bинн\s*/\s*кпп\b\s*[:№-]?\s*(\d{1,20})\s*/\s*(\d{1,20})(?!\d)")
 IDENTIFIER = re.compile(
-    r"\b(инн|огрнип|огрн|бик|[рк]\s*/\s*с|(?:расч[её]тный|корреспондентский) сч[её]т)"
-    r"\b\s*[:№-]?\s*№?\s*(\d+(?: \d+)*)(?!\d)")
+    r"(?<!/)\b(инн|кпп|огрнип|огрн|бик|[рк]\s*/\s*с|(?:расч[её]тный|корреспондентский) сч[её]т)"
+    r"\b(?!\s*/\s*кпп)\s*[:№-]?\s*№?\s*(\d+(?: \d+)*)(?!\d)")
 DATE = re.compile(r"(?<![\d.])(\d{1,2})([./-])(\d{1,2})\2(\d{4})(?!\d)")
 MONEY = re.compile(
     r"(?<![\d.,])(\d{1,15}(?: \d{3}){0,4})(?:[.,]\d{2})? *(?:руб(?:лей|ля|ль)?\.?|₽)?"
@@ -78,11 +79,36 @@ def check_rows(rows, add):
             if target not in numbers:
                 add("reference", "Ссылка на пункт", "Средний", f"Пункт {target} не найден.",
                     "Проверьте нумерацию и ссылку в оригинале.", row)
+        if "[непринятая правка word]" in text:
+            add("track_changes", "Непринятые правки", "Высокий",
+                "В пункте остались непринятые правки режима рецензирования Word.",
+                "Примите или отклоните правки в документе перед подписанием.", row)
+        cleaned_blanks = re.sub(
+            r"_{3,}\s*/\s*[а-яёa-z][^/_]{1,40}/?|(?:(?:генеральный\s+)?директор|руководитель|подпись)\s*:?\s*_{3,}",
+            "",
+            text,
+        )
         if (re.search(r"\{\{[^}]+\}\}|\[(?:указать|вставить|фио|сумма|дата|адрес|срок|n)\b[^\]]*\]", text)
-                or (re.search(r"_{3,}", text) and not re.search(r"\b(?:подпись|м\.?\s*п\.?|должность|расшифровка)\b", text))):
+                or (re.search(r"_{3,}|«_{1,}»|№\s*_{2,}|\b20\d_\b", cleaned_blanks)
+                    and not re.search(r"^\s*(?:м\.?\s*п\.?|подпись|должность|расшифровка)\s*$", cleaned_blanks))):
             add("placeholder", "Незаполненное поле", "Средний", "Найден шаблонный фрагмент.",
                 "Заполните поле или проверьте, что место оставлено для подписи.", row)
         found_ids = []
+        for match in INN_KPP.finditer(text):
+            inn_val, kpp_val = match.groups()
+            for lbl, val in (("инн", inn_val), ("кпп", kpp_val)):
+                if not valid_id(lbl, val):
+                    add("identifier", "Реквизиты", "Высокий", f"Проверьте {lbl.upper()} {val}.",
+                        "Сверьте длину номера и исходные данные. Для ИНН и ОГРН проверяется контрольная цифра.", row)
+                else:
+                    found_ids.append((lbl, val, val))
+            party = re.search(r"\b(заказчик|исполнитель|подрядчик|арендатор|арендодатель|поставщик|покупатель)\s*[:,—-]?\s*$", text[:match.start()])
+            if party:
+                previous = parties.setdefault((party[1], "инн"), inn_val)
+                if previous != inn_val:
+                    add("party_conflict", "Разные реквизиты", "Высокий",
+                        f"{party[1].capitalize()} указан с разными ИНН — {previous} и {inn_val}.",
+                        "Сверьте данные стороны во всех разделах.", row)
         for match in IDENTIFIER.finditer(text):
             label, raw_value = match.groups()
             value = raw_value.replace(" ", "")

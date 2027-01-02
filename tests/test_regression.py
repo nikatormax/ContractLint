@@ -133,3 +133,64 @@ def test_desktop_locate_scoped_to_clause_number(tmp_path):
     w.close()
     app.processEvents()
 
+
+def test_docx_track_changes_extracted_and_flagged():
+    from docx.oxml import OxmlElement
+
+    doc = Document()
+    p = doc.add_paragraph("4.26. Срок ремонта не превышает ")
+    del_el = OxmlElement("w:del")
+    del_r = OxmlElement("w:r")
+    del_t = OxmlElement("w:delText")
+    del_t.text = "30 календарных"
+    del_r.append(del_t)
+    del_el.append(del_r)
+    p._p.append(del_el)
+
+    ins_el = OxmlElement("w:ins")
+    ins_r = OxmlElement("w:r")
+    ins_t = OxmlElement("w:t")
+    ins_t.text = "50 рабочих"
+    ins_r.append(ins_t)
+    ins_el.append(ins_r)
+    p._p.append(ins_el)
+    p.add_run(" дней.")
+
+    buf = BytesIO()
+    doc.save(buf)
+    extracted = extract_text("tc.docx", buf.getvalue())
+    assert "50 рабочих дней." in extracted
+    assert "30 календарных" not in extracted
+    findings = analyze_contract(extracted)
+    assert any(f["rule_id"] == "track_changes" and f["Пункт"] == "4.26" for f in findings)
+
+
+def test_real_contract_edge_cases():
+    from contractlint.anonymize import anonymize
+    from contractlint.profiles import DEFAULT_PROFILE
+
+    text = (
+        "Общество с ограниченной ответственностью «Индастри Порт», в лице директора Гаранина Михаила Григорьевича.\n"
+        "6. ОТВЕТСТВЕННОСТЬ СТОРОН\n"
+        "6.1. Неустойка 0,1% за каждый день просрочки, но не более 10% от цены.\n"
+        "6.9. Убытки подлежат возмещению сверх неустойки. Поставщик возмещает суммы наложенных штрафов.\n"
+        "16. ИНН/КПП: 9727075358/772701001. Директор ____________ / А.А. Петров / М.П."
+    )
+    findings = analyze_contract(text, custom_profile=DEFAULT_PROFILE)
+    ids = {f["rule_id"] for f in findings}
+    assert "penalty_amount" not in ids
+    assert "custom_penalty" not in ids
+    assert "placeholder" not in ids
+    assert "identifier" not in ids
+    cap_finding = next(f for f in findings if f["rule_id"] == "liability_cap")
+    assert "ОТВЕТСТВЕННОСТЬ СТОРОН" in cap_finding["Фрагмент"]
+
+    bad_inn_kpp = analyze_contract("ИНН/КПП: 9727075359/772701001")
+    assert any(f["rule_id"] == "identifier" for f in bad_inn_kpp)
+
+    masked, _ = anonymize(text)
+    assert "9727075358" not in masked
+    assert "Гаранина Михаила Григорьевича" not in masked
+    assert "А.А. Петров" not in masked
+
+
